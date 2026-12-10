@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from .config import GenerationConfig
+from .config import GenerationConfig, validate_service_url
 from .embeddings import tokens
 from .interfaces import Generator
 from .models import Citation, Generated, Retrieved, Turn, Usage
@@ -139,6 +139,7 @@ class HTTPGenerator:
             raise ValueError("set RAGFORGE_OPENAI_BASE_URL")
         if not key and provider in {"openai", "gemini", "anthropic"}:
             raise ValueError(f"set {key_name} to use {provider}")
+        validate_service_url(base, authenticated=bool(key))
         self.base = base.rstrip("/")
         self.headers = {"Authorization": f"Bearer {key}"} if key else {}
         if provider == "anthropic":

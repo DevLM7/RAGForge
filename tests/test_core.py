@@ -1,14 +1,18 @@
+import csv
+import io
+import json
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from ragforge import Document, PipelineConfig, RAGPipeline, Turn
-from ragforge.chunking import TextChunker
+from ragforge import Document, PipelineConfig, RAGPipeline, Turn, chunking, pipeline
+from ragforge.chunking import ChunkBudget, TextChunker
 from ragforge.config import ChunkConfig, EmbeddingConfig, GenerationConfig
 from ragforge.embeddings import CachedEmbedder, HashEmbedder, make_embedder
 from ragforge.evaluation import (
     benchmark,
+    csv_text,
     evaluate,
     load_dataset,
     ndcg,
@@ -35,6 +39,70 @@ def test_chunk_spans_and_progress(strategy):
     assert all(a.start < b.start <= a.end for a, b in zip(chunks, chunks[1:]))
     if strategy != "token":
         assert max(len(chunk.text) for chunk in chunks) <= setting.size
+
+
+def test_pipeline_rejects_chunk_work_before_replacing_index(monkeypatch):
+    monkeypatch.setattr(pipeline, "MAX_CHUNKS", 2)
+    config = PipelineConfig(chunking=ChunkConfig(strategy="sliding", size=12, overlap=4))
+    pipe = RAGPipeline(config)
+    first = Document(source="brief.txt", text="Solar tide")
+    pipe.ingest_documents([first])
+    with pytest.raises(ValueError, match="chunk limit"):
+        pipe.ingest_documents([Document(source="atlas.txt", text="A typical harbor report.")])
+    assert pipe.documents == [first]
+    assert [chunk.text for chunk in pipe.chunks] == [first.text]
+
+
+def test_sparse_budget_rejects_work_before_embedding(monkeypatch):
+    monkeypatch.setattr(pipeline, "MAX_SPARSE_TOKENS", 3)
+    pipe = RAGPipeline()
+
+    def unexpected_encode(texts):
+        pytest.fail("Budget rejection should precede embedding new chunks")
+
+    monkeypatch.setattr(pipe.embedder, "encode", unexpected_encode)
+    with pytest.raises(ValueError, match="sparse index token budget"):
+        pipe.ingest_documents([Document(source="atlas", text="Harbor lights use reserve power.")])
+    assert pipe.documents == []
+
+
+def test_evaluation_csv_preserves_carriage_returns_inside_cells():
+    rows = [{"reference": "Harbor forecast\rClear skies"}]
+    output = csv_text(rows)
+    assert list(csv.DictReader(io.StringIO(output, newline=""))) == rows
+
+
+def test_restored_index_above_new_budget_can_be_reduced(tmp_path, monkeypatch):
+    config = PipelineConfig.model_validate({"store": {"path": str(tmp_path / "index.json")}})
+    docs = [
+        Document(source="one", text="Harbor battery"),
+        Document(source="two", text="Tide forecasts"),
+        Document(source="three", text="Ferry schedules"),
+    ]
+    RAGPipeline(config).ingest_documents(docs)
+    monkeypatch.setattr(pipeline, "MAX_CHUNK_CHARS", 5)
+    restored = RAGPipeline(config)
+    assert restored.delete_document(docs[0].id)
+    assert RAGPipeline(config).documents == docs[1:]
+
+
+def test_semantic_chunker_batches_without_losing_boundary_scores(monkeypatch):
+    doc = Document(source="atlas", text="Harbor. Anchor. Battery. Ferry. Radio. Switch.")
+    settings = ChunkConfig(strategy="semantic", size=17, overlap=1, threshold=0.8)
+    expected = TextChunker(settings, HashEmbedder()).split(doc)
+    monkeypatch.setattr(chunking, "SEMANTIC_BATCH_SIZE", 2)
+
+    class BatchedEmbedder(HashEmbedder):
+        def encode(self, texts):
+            assert len(texts) <= 2
+            return super().encode(texts)
+
+    chunker = TextChunker(settings, BatchedEmbedder())
+    assert chunker.split(doc) == expected
+    budget = ChunkBudget(sentences=7)
+    assert list(chunker.iter_chunks(doc, budget=budget)) == expected
+    with pytest.raises(ValueError, match="sentence limit"):
+        list(chunker.iter_chunks(doc, budget=budget))
 
 
 def test_similarity_and_validation():
@@ -166,3 +234,38 @@ def test_cli_quickstart(tmp_path, capsys):
     assert main([*config, "evaluate", "--output", str(tmp_path / "eval.csv")]) == 0
     assert "reference_term_coverage" in (tmp_path / "eval.csv").read_text(encoding="utf-8")
     assert Path(tmp_path / "ragforge-index.json").is_file()
+
+
+def test_cli_prints_source_controls_as_text(tmp_path, capsys):
+    from ragforge.cli import main, terminal_text
+
+    path = tmp_path / "ragforge.yaml"
+    config = ["--config", str(path)]
+    source = "dock\rnotes\x9b.txt"
+    assert main([*config, "init"]) == 0
+    pipe = RAGPipeline.from_config(path)
+    pipe.ingest_documents([Document(source=source, text="The dock stores a solar battery.")])
+    capsys.readouterr()
+
+    query = [*config, "query", "What does the dock store?"]
+    assert main(query) == 0
+    displayed = capsys.readouterr().out
+    assert "solar battery" in displayed
+    assert r"dock\rnotes\x9b.txt" in displayed
+    assert "\r" not in displayed and "\x9b" not in displayed
+    assert terminal_text("First\nSecond\x07", multiline=True) == "First\nSecond\\x07"
+    assert main([*query, "--json"]) == 0
+    structured = capsys.readouterr().out
+    assert json.loads(structured)["sources"][0]["source"] == source
+    assert "\x9b" not in structured
+
+
+def test_cli_escapes_unexpected_query_error(monkeypatch, capsys):
+    from ragforge.cli import main
+
+    def unavailable(path):
+        raise RuntimeError("Provider unavailable\nTry again")
+
+    monkeypatch.setattr(RAGPipeline, "from_config", unavailable)
+    assert main(["query", "What is the reserve?"]) == 2
+    assert capsys.readouterr().err == r"ragforge: Provider unavailable\nTry again" + "\n"

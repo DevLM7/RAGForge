@@ -20,6 +20,13 @@ from .evaluation import (
 from .pipeline import RAGPipeline
 
 
+def terminal_text(value: str, *, multiline: bool = False) -> str:
+    return "".join(
+        char if char.isprintable() or (multiline and char in "\n\t") else ascii(char)[1:-1]
+        for char in value
+    )
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="ragforge")
     root.add_argument("--config", type=Path, default=Path("ragforge.yaml"))
@@ -59,7 +66,9 @@ def main(argv: list[str] | None = None) -> int:
             PipelineConfig.model_validate({"store": {"path": "ragforge-index.json"}}).save(
                 args.config
             )
-            print(f"Created {args.config}. Index a document with ragforge ingest PATH.")
+            print(
+                f"Created {terminal_text(str(args.config))}. Index a document with ragforge ingest PATH."
+            )
         elif command == "doctor":
             config = PipelineConfig.load(args.config) if args.config.exists() else PipelineConfig()
             modules = (
@@ -119,20 +128,20 @@ def main(argv: list[str] | None = None) -> int:
         else:
             pipe = RAGPipeline.from_config(args.config)
             if command == "ingest":
-                print(pipe.ingest(args.source).model_dump_json(indent=2))
+                print(json.dumps(pipe.ingest(args.source).model_dump(mode="json"), indent=2))
             elif command == "query":
                 if args.filter is not None and not isinstance(args.filter, dict):
                     raise ValueError("metadata filter must be a JSON object")
                 response = pipe.query(args.question, metadata=args.filter)
                 if args.json:
-                    print(response.model_dump_json(indent=2))
+                    print(json.dumps(response.model_dump(mode="json"), indent=2))
                 else:
                     if response.provider == "mock":
                         print("Offline mock")
-                    print(response.answer)
+                    print(terminal_text(response.answer, multiline=True))
                     for source in response.sources:
                         page = f" page {source.page}" if source.page else ""
-                        print(f"[{source.label}] {source.source}{page}")
+                        print(terminal_text(f"[{source.label}] {source.source}{page}"))
             elif command == "documents":
                 print(
                     json.dumps(
@@ -144,8 +153,8 @@ def main(argv: list[str] | None = None) -> int:
                 if not pipe.delete_document(args.id):
                     raise ValueError("document not found")
                 print("Document deleted.")
-    except (ValueError, OSError) as error:
-        print(f"ragforge: {error}", file=sys.stderr)
+    except Exception as error:
+        print(f"ragforge: {terminal_text(str(error))}", file=sys.stderr)
         return 2
     return 0
 

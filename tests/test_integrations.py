@@ -5,7 +5,8 @@ import httpx
 import pytest
 
 from ragforge import Document, PipelineConfig, RAGPipeline
-from ragforge.config import GenerationConfig
+from ragforge.config import EmbeddingConfig, GenerationConfig
+from ragforge.embeddings import HTTPEmbedder
 from ragforge.generation import HTTPGenerator
 
 
@@ -58,6 +59,7 @@ from ragforge.generation import HTTPGenerator
 def test_generation_provider_contracts(monkeypatch, provider, key, completion):
     monkeypatch.setenv(key, "unit-test")
     monkeypatch.setenv("RAGFORGE_OPENAI_BASE_URL", "https://provider.invalid/v1")
+    monkeypatch.setenv("OLLAMA_HOST", "https://provider.invalid")
     observed = []
 
     def post(url, **kwargs):
@@ -83,6 +85,31 @@ def test_generation_provider_contracts(monkeypatch, provider, key, completion):
         assert url.endswith("/api/chat") and "num_predict" in body["options"]
     else:
         assert url.endswith("/chat/completions") and body["messages"][0]["role"] == "system"
+
+
+@pytest.mark.parametrize(
+    "provider,endpoint,key",
+    [
+        ("ollama", "OLLAMA_HOST", "OLLAMA_API_KEY"),
+        ("compatible", "RAGFORGE_OPENAI_BASE_URL", "RAGFORGE_OPENAI_API_KEY"),
+    ],
+)
+def test_model_provider_keys_require_verified_https(monkeypatch, provider, endpoint, key):
+    monkeypatch.setenv(endpoint, "http://provider.invalid")
+    monkeypatch.delenv(key, raising=False)
+    generation = GenerationConfig(provider=provider, model="example")
+    embedding = EmbeddingConfig(provider=provider)
+    assert not HTTPGenerator(generation).headers
+    assert not HTTPEmbedder(embedding).key
+
+    monkeypatch.setenv(key, "unit-test")
+    with pytest.raises(ValueError, match="requires verified HTTPS"):
+        HTTPGenerator(generation)
+    with pytest.raises(ValueError, match="requires verified HTTPS"):
+        HTTPEmbedder(embedding)
+    monkeypatch.setenv(endpoint, "https://provider.invalid")
+    assert HTTPGenerator(generation).headers["Authorization"] == "Bearer unit-test"
+    assert HTTPEmbedder(embedding).key == "unit-test"
 
 
 def test_provider_stream_keeps_raw_and_validated_paths(monkeypatch):
@@ -149,11 +176,13 @@ def test_optional_stores(adapter, module, tmp_path, monkeypatch):
     assert reopened.retrieve("solar battery storage", metadata={"topic": "energy"}) == []
 
 
-def test_chroma_http_adapter(monkeypatch):
+@pytest.mark.parametrize("host,tls", [("chroma.invalid", "1"), ("https://chroma.invalid", "0")])
+def test_chroma_http_adapter(monkeypatch, host, tls):
     chromadb = pytest.importorskip("chromadb")
-    monkeypatch.setenv("RAGFORGE_CHROMA_HOST", "chroma.invalid")
+    monkeypatch.setenv("RAGFORGE_CHROMA_HOST", host)
     monkeypatch.setenv("RAGFORGE_CHROMA_PORT", "8443")
-    monkeypatch.setenv("RAGFORGE_CHROMA_TLS", "1")
+    monkeypatch.setenv("RAGFORGE_CHROMA_TLS", tls)
+    monkeypatch.setenv("CHROMA_SERVER_SSL_VERIFY", "false")
     monkeypatch.setenv("RAGFORGE_CHROMA_TOKEN", "unit-test")
     observed = {}
 
@@ -191,8 +220,45 @@ def test_chroma_http_adapter(monkeypatch):
     )
     doc = Document(source="solar", text="Solar battery storage.", metadata={"topic": "energy"})
     pipe.ingest_documents([doc])
-    assert observed["connection"]["host"] == "chroma.invalid"
+    assert observed["connection"]["host"] == host
     assert observed["connection"]["ssl"] and observed["connection"]["port"] == 8443
+    assert observed["connection"]["settings"].chroma_server_ssl_verify is True
     assert observed["connection"]["headers"] == {"Authorization": "Bearer unit-test"}
     assert pipe.retrieve("battery", metadata={"topic": "energy"})[0].score == pytest.approx(0.8)
     assert pipe.delete_document(doc.id) and observed["deleted"].startswith("ragforge-")
+
+
+@pytest.mark.parametrize("host,tls", [("chroma.invalid", "0"), ("http://chroma.invalid", "1")])
+@pytest.mark.parametrize("native", [False, True])
+def test_chroma_rejects_authentication_without_https(monkeypatch, host, tls, native):
+    chromadb = pytest.importorskip("chromadb")
+    monkeypatch.setenv("RAGFORGE_CHROMA_HOST", host)
+    monkeypatch.setenv("RAGFORGE_CHROMA_TLS", tls)
+    if native:
+        monkeypatch.delenv("RAGFORGE_CHROMA_TOKEN", raising=False)
+        monkeypatch.setenv(
+            "CHROMA_CLIENT_AUTH_PROVIDER", "chromadb.auth.token_authn.TokenAuthClientProvider"
+        )
+        monkeypatch.setenv("CHROMA_CLIENT_AUTH_CREDENTIALS", "unit-test")
+    else:
+        monkeypatch.setenv("RAGFORGE_CHROMA_TOKEN", "unit-test")
+
+    def unexpected_connection(**kwargs):
+        pytest.fail("A connection must not receive a token unless it uses verified HTTPS")
+
+    monkeypatch.setattr(chromadb, "HttpClient", unexpected_connection)
+    with pytest.raises(ValueError, match="requires verified HTTPS"):
+        RAGPipeline(PipelineConfig.model_validate({"store": {"backend": "chroma"}}))
+
+
+def test_chroma_ephemeral_mode_cannot_select_remote_api(monkeypatch):
+    chromadb = pytest.importorskip("chromadb")
+    monkeypatch.delenv("RAGFORGE_CHROMA_HOST", raising=False)
+    monkeypatch.setenv("CHROMA_API_IMPL", "chromadb.api.fastapi.FastAPI")
+
+    def unexpected_client(**kwargs):
+        pytest.fail("Only an in-process API can use the ephemeral client")
+
+    monkeypatch.setattr(chromadb, "EphemeralClient", unexpected_client)
+    with pytest.raises(ValueError, match="set RAGFORGE_CHROMA_HOST"):
+        RAGPipeline(PipelineConfig.model_validate({"store": {"backend": "chroma"}}))

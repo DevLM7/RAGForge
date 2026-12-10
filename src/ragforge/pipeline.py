@@ -10,7 +10,15 @@ from time import perf_counter
 
 import numpy as np
 
-from .chunking import TextChunker, clean, identity
+from .chunking import (
+    MAX_CHUNK_CHARS,
+    MAX_CHUNKS,
+    MAX_SEMANTIC_SEGMENTS,
+    ChunkBudget,
+    TextChunker,
+    clean,
+    identity,
+)
 from .config import PipelineConfig, atomic_text
 from .embeddings import make_embedder
 from .generation import INSUFFICIENT, EvidencePrompt, estimated_tokens, ground, make_generator
@@ -39,10 +47,9 @@ from .models import (
     Retrieved,
     Turn,
 )
-from .retrieval import BM25, HybridRetriever, make_reranker
+from .retrieval import BM25, MAX_SPARSE_TOKENS, HybridRetriever, make_reranker
 from .stores import make_store
 
-MAX_CHUNKS = 12_000
 MAX_CORPUS_CHARS = 3_000_000
 MAX_VECTOR_VALUES = 6_000_000
 
@@ -129,17 +136,23 @@ class RAGPipeline:
             if chunks
             else np.empty((0, 0), dtype=np.float32)
         )
-        self._install({doc.id: doc for doc in documents}, chunks, vectors, persist=False)
+        self._install(
+            {doc.id: doc for doc in documents},
+            chunks,
+            vectors,
+            BM25(chunks, max_tokens=None),
+            persist=False,
+        )
 
     def _install(
         self,
         documents: dict[str, Document],
         chunks: list[Chunk],
         vectors: Matrix,
+        sparse: BM25,
         *,
         persist: bool = True,
     ) -> None:
-        sparse = BM25(chunks)
         self.store.replace(chunks, vectors)
         try:
             if persist and self._path:
@@ -196,7 +209,11 @@ class RAGPipeline:
         )
 
     def ingest_documents(
-        self, documents: Iterable[Document], *, replace_sources: bool = True
+        self,
+        documents: Iterable[Document],
+        *,
+        replace_sources: bool = True,
+        _restoring_workspace: bool = False,
     ) -> IngestReport:
         started = perf_counter()
         incoming = [self.preprocessor(document) for document in documents]
@@ -229,7 +246,7 @@ class RAGPipeline:
             if sum(len(doc.text) for doc in next_docs.values()) > MAX_CORPUS_CHARS:
                 raise ValueError("index corpus text limit reached")
             if next_docs != self._documents:
-                self._rebuild(next_docs)
+                self._rebuild(next_docs, restoring_workspace=_restoring_workspace)
             return IngestReport(
                 added=added,
                 skipped=skipped,
@@ -238,7 +255,9 @@ class RAGPipeline:
                 indexing_ms=(perf_counter() - started) * 1000,
             )
 
-    def _rebuild(self, documents: dict[str, Document]) -> None:
+    def _rebuild(
+        self, documents: dict[str, Document], *, restoring_workspace: bool = False
+    ) -> None:
         old_vectors = {
             chunk.id: vec for chunk, vec in zip(self._chunks, self._vectors, strict=True)
         }
@@ -246,14 +265,41 @@ class RAGPipeline:
         for chunk in self._chunks:
             old_chunks.setdefault(chunk.document_id, []).append(chunk)
         chunks: list[Chunk] = []
-        for key, document in documents.items():
-            chunks.extend(
-                old_chunks.get(key, [])
-                if document == self._documents.get(key)
-                else self.chunker.split(document)
+        chunk_chars = max(MAX_CHUNK_CHARS, sum(len(chunk.text) for chunk in self._chunks))
+        chunk_config = self.config.chunking
+        if restoring_workspace and chunk_config.strategy == "token":
+            # Previously accepted token windows can include more than 4,000 characters.
+            step = chunk_config.size - chunk_config.overlap
+            copies = (chunk_config.size + step - 1) // step
+            chunk_chars = max(
+                chunk_chars, copies * sum(len(doc.text) for doc in documents.values())
             )
-            if len(chunks) > MAX_CHUNKS:
+        budget = ChunkBudget(
+            chunks=MAX_CHUNKS,
+            chars=chunk_chars,
+            # Previously accepted workspace data can be rebuilt with bounded batches.
+            # Apply the lower sentence work cap to new indexing requests.
+            sentences=(
+                sum(len(doc.text) + 1 for doc in documents.values())
+                if restoring_workspace
+                else MAX_SEMANTIC_SEGMENTS
+            ),
+        )
+        for key, document in documents.items():
+            if document == self._documents.get(key):
+                part = old_chunks.get(key, [])
+            elif type(self.chunker) is TextChunker:
+                chunks.extend(self.chunker.iter_chunks(document, budget=budget))
+                continue
+            else:
+                part = self.chunker.split(document)
+            if len(part) > budget.chunks:
                 raise ValueError("index chunk limit reached; increase chunk size")
+            budget.chunks -= len(part)
+            budget.consume_text(sum(len(chunk.text) for chunk in part))
+            chunks.extend(part)
+        max_tokens = max(MAX_SPARSE_TOKENS, sum(self._sparse.lengths))
+        sparse = BM25(chunks, max_tokens=None if restoring_workspace else max_tokens)
         missing = [chunk for chunk in chunks if chunk.id not in old_vectors]
         if missing:
             first = self.embedder.encode([missing[0].text])
@@ -275,7 +321,7 @@ class RAGPipeline:
             if chunks
             else np.empty((0, 0), dtype=np.float32)
         )
-        self._install(documents, chunks, vectors)
+        self._install(documents, chunks, vectors, sparse)
 
     def delete_document(self, document_id: str) -> bool:
         with self._lock:

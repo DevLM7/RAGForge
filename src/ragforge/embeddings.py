@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 import numpy as np
 
-from .config import EmbeddingConfig
+from .config import EmbeddingConfig, validate_service_url
 from .interfaces import Embedder, Matrix
 
 TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
@@ -79,6 +79,7 @@ class HTTPEmbedder:
             self.key = os.environ.get("OPENAI_API_KEY", "")
             if not self.key:
                 raise ValueError("set OPENAI_API_KEY for OpenAI embeddings")
+        validate_service_url(self.base, authenticated=bool(self.key))
         self.identity = f"{cfg.provider}:{self.base}:{self.model}"
 
     def encode(self, texts: Sequence[str]) -> Matrix:

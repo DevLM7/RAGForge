@@ -11,15 +11,30 @@ import re
 import socket
 import ssl
 import time
+from collections.abc import Iterable, Iterator
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as ResolverTimeout
+from functools import partial
+from html import unescape
 from html.parser import HTMLParser
+from itertools import repeat
 from pathlib import Path
+from threading import BoundedSemaphore, Thread
+from typing import cast
 from urllib.parse import urlsplit
 from zipfile import ZipFile
+
+from typing_extensions import Buffer
 
 from .config import LoaderConfig
 from .models import Document, Scalar
 
 FORMATS = {".pdf", ".txt", ".md", ".markdown", ".csv", ".json", ".docx", ".html", ".htm"}
+URL_TIMEOUT = 15.0
+SOCKET_TIMEOUT = 5.0
+DNS_WORKERS = 4
+MAX_DOCX_CELLS = 50_000
+dns_slots = BoundedSemaphore(DNS_WORKERS)
 
 
 class TextHTML(HTMLParser):
@@ -48,16 +63,93 @@ class TextHTML(HTMLParser):
             self.parts.append(data)
 
 
+def remaining_time(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError
+    return remaining
+
+
+def resolve_addresses(host: str, deadline: float) -> set[str]:
+    remaining_time(deadline)
+    # The OS resolver may outlive a timed-out request. Bound those outstanding calls.
+    if not dns_slots.acquire(blocking=False):
+        raise ValueError("URL resolution is busy; try again")
+    lookup: Future[set[str]] = Future()
+
+    def resolve() -> None:
+        try:
+            records = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+            lookup.set_result({str(record[4][0]) for record in records})
+        except Exception as error:
+            lookup.set_exception(error)
+        finally:
+            dns_slots.release()
+
+    try:
+        Thread(target=resolve, name="ragforge-dns", daemon=True).start()
+    except Exception:
+        dns_slots.release()
+        raise
+    try:
+        return lookup.result(timeout=remaining_time(deadline))
+    except ResolverTimeout as error:
+        raise TimeoutError from error
+
+
+class DeadlineReader(io.RawIOBase):
+    """Refresh the deadline for each actual socket read, including buffered header reads."""
+
+    def __init__(self, sock: socket.socket, deadline: float):
+        self.sock = sock
+        self.deadline = deadline
+        self.stream = cast(io.RawIOBase, sock.makefile("rb", buffering=0))
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Buffer) -> int | None:
+        self.sock.settimeout(min(SOCKET_TIMEOUT, remaining_time(self.deadline)))
+        return self.stream.readinto(buffer)
+
+    def close(self) -> None:
+        if hasattr(self, "stream"):
+            self.stream.close()
+        super().close()
+
+
+class DeadlineResponse(http.client.HTTPResponse):
+    def __init__(
+        self,
+        sock: socket.socket,
+        debuglevel: int = 0,
+        method: str | None = None,
+        *,
+        deadline: float,
+    ):
+        super().__init__(sock, debuglevel, method=method)
+        self.fp.close()
+        self.fp = io.BufferedReader(DeadlineReader(sock, deadline))
+
+
 class PinnedHTTPS(http.client.HTTPSConnection):
-    def __init__(self, host: str, address: str):
+    def __init__(self, host: str, address: str, deadline: float):
         self.tls_context = ssl.create_default_context()
-        super().__init__(host, 443, timeout=5, context=self.tls_context)
+        super().__init__(host, 443, timeout=SOCKET_TIMEOUT, context=self.tls_context)
         self.address = address
+        self.deadline = deadline
+        # http.client calls response_class as a factory with the connected socket.
+        self.response_class = partial(DeadlineResponse, deadline=deadline)  # type: ignore[assignment]
 
     def connect(self) -> None:
-        raw = socket.create_connection((self.address, 443), timeout=self.timeout)
+        family = socket.AF_INET6 if ":" in self.address else socket.AF_INET
+        raw = socket.socket(family, socket.SOCK_STREAM)
         try:
+            raw.settimeout(min(SOCKET_TIMEOUT, remaining_time(self.deadline)))
+            raw.connect((self.address, 443))
+            raw.settimeout(min(SOCKET_TIMEOUT, remaining_time(self.deadline)))
             self.sock = self.tls_context.wrap_socket(raw, server_hostname=self.host)
+            self.sock.settimeout(min(SOCKET_TIMEOUT, remaining_time(self.deadline)))
         except Exception:
             raw.close()
             raise
@@ -81,18 +173,16 @@ def public_html(url: str, config: LoaderConfig) -> bytes:
         raise ValueError("provide a public HTTPS hostname on port 443")
     if config.url_hosts and host not in config.url_hosts:
         raise ValueError("URL hostname is outside the allowlist")
+    deadline = time.monotonic() + URL_TIMEOUT
     connection = None
     try:
-        addresses = {
-            str(record[4][0]) for record in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-        }
+        addresses = resolve_addresses(host, deadline)
         parsed = [ipaddress.ip_address(address) for address in addresses]
         if not parsed or any(
             not addr.is_global or addr.is_multicast or addr.is_reserved for addr in parsed
         ):
             raise ValueError("URL must resolve exclusively to public unicast addresses")
-        connection = PinnedHTTPS(host, sorted(addresses)[0])
-        deadline = time.monotonic() + 15
+        connection = PinnedHTTPS(host, min(addresses), deadline)
         connection.request(
             "GET",
             (target.path or "/") + ("?" + target.query if target.query else ""),
@@ -105,13 +195,14 @@ def public_html(url: str, config: LoaderConfig) -> bytes:
                 raise ValueError("compressed web responses are disabled")
             output = bytearray()
             while len(output) <= config.max_bytes:
-                if time.monotonic() >= deadline:
-                    raise ValueError("URL ingestion timed out")
                 block = response.read1(min(65536, config.max_bytes + 1 - len(output)))
+                remaining_time(deadline)
                 if not block:
                     return bytes(output)
                 output.extend(block)
         raise ValueError("web page exceeds the byte limit")
+    except TimeoutError as error:
+        raise ValueError("URL ingestion timed out") from error
     except (OSError, http.client.HTTPException) as error:
         raise ValueError("could not fetch public URL") from error
     finally:
@@ -125,17 +216,20 @@ class FileLoader:
 
     def load(self, source: str) -> list[Document]:
         if source.lower().startswith(("http://", "https://")):
-            body = public_html(source, self.config)
-            # A URL query can contain private data, so omit it from citation metadata.
-            target = urlsplit(source)
-            label = target._replace(query="", fragment="").geturl()
-            return self.parse(label, body, suffix=".html", metadata={"source_url": label})
+            return self.load_url(source)
         path = Path(source)
         if not path.is_file() or path.is_symlink():
             raise ValueError("source must be a regular file")
         with path.open("rb") as stream:
             body = stream.read(self.config.max_bytes + 1)
         return self.parse(str(path.resolve()), body, metadata={"filename": path.name})
+
+    def load_url(self, source: str) -> list[Document]:
+        body = public_html(source, self.config)
+        # A URL query can contain private data, so omit it from citation metadata.
+        target = urlsplit(source)
+        label = target._replace(query="", fragment="").geturl()
+        return self.parse(label, body, suffix=".html", metadata={"source_url": label})
 
     def parse(
         self,
@@ -164,10 +258,19 @@ class FileLoader:
                 if suffix in {".html", ".htm"}:
                     parser = TextHTML()
                     parser.feed(text)
-                    parser.close()
+                    # Keep unfinished markup as text instead of rescanning it at EOF.
+                    parser.handle_data(unescape(parser.rawdata))
                     text = "".join(parser.parts)
                 elif suffix == ".json":
-                    text = json.dumps(json.loads(text), ensure_ascii=False, indent=2)
+                    value = json.loads(text)
+                    formatted = io.StringIO()
+                    remaining = cfg.max_chars
+                    for block in json.JSONEncoder(ensure_ascii=False, indent=2).iterencode(value):
+                        remaining -= len(block)
+                        if remaining < 0:
+                            raise ValueError("document exceeds the extracted text limit")
+                        formatted.write(block)
+                    text = formatted.getvalue()
                 elif suffix == ".csv":
                     text = "\n".join(
                         " | ".join(row) for row in csv.reader(io.StringIO(text), strict=True)
@@ -217,6 +320,7 @@ class FileLoader:
 
     def _docx(self, body: bytes) -> str:
         from docx import Document as WordDocument
+        from docx.table import _Cell
 
         with ZipFile(io.BytesIO(body)) as archive:
             entries = archive.infolist()
@@ -225,13 +329,52 @@ class FileLoader:
             ):
                 raise ValueError("DOCX archive expands beyond the parser limit")
         doc = WordDocument(io.BytesIO(body))
-        lines = [p.text for p in doc.paragraphs]
-        lines.extend(
-            " | ".join(cell.text for cell in row.cells)
-            for table in doc.tables
-            for row in table.rows
-        )
-        return "\n".join(lines)
+
+        def lines() -> Iterator[Iterable[str]]:
+            yield from ((paragraph.text,) for paragraph in doc.paragraphs)
+            remaining_cells = MAX_DOCX_CELLS
+            for table in doc.tables:
+                previous: dict[int, tuple[int, str]] = {}
+                for row in table.rows:
+                    column = row._tr.grid_before
+                    merged: dict[int, tuple[int, str]] = {}
+                    values: list[str] = []
+                    # Resolve vertical continuation from the prior row without rescanning it.
+                    for cell in row._tr.tc_lst:
+                        span = cell.grid_span
+                        if span < 1 or span > remaining_cells:
+                            raise ValueError("DOCX table exceeds the cell limit")
+                        remaining_cells -= span
+                        if cell.vMerge == "continue":
+                            above = previous.get(column)
+                            if above is None or above[0] != span:
+                                raise ValueError("invalid DOCX vertical merge")
+                            text = above[1]
+                        else:
+                            text = _Cell(cell, table).text
+                        if cell.vMerge is not None:
+                            merged[column] = (span, text)
+                        values.extend(repeat(text, span))
+                        column += span
+                    previous = merged
+                    yield values
+
+        output = io.StringIO()
+        remaining = self.config.max_chars
+        for line_index, line in enumerate(lines()):
+            if line_index:
+                remaining -= 1
+                if remaining < 0:
+                    raise ValueError("document exceeds the extracted text limit")
+                output.write("\n")
+            for cell_index, text in enumerate(line):
+                separator = " | " if cell_index else ""
+                remaining -= len(separator) + len(text)
+                if remaining < 0:
+                    raise ValueError("document exceeds the extracted text limit")
+                output.write(separator)
+                output.write(text)
+        return output.getvalue()
 
     @staticmethod
     def _ocr(body: bytes, page_number: int) -> str:

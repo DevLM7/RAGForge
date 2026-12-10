@@ -49,10 +49,11 @@ class Chunk(Model):
     metadata: Metadata = Field(default_factory=dict)
 
     @classmethod
-    def span(cls, doc: Document, start: int, end: int) -> Chunk:
+    def span(cls, doc: Document, start: int, end: int, *, fingerprint: str | None = None) -> Chunk:
+        document_id = doc.id
         return cls(
-            id=identifier(doc.id, doc.fingerprint, str(start), str(end)),
-            document_id=doc.id,
+            id=identifier(document_id, fingerprint or doc.fingerprint, str(start), str(end)),
+            document_id=document_id,
             text=doc.text[start:end],
             source=doc.source,
             page=doc.page,

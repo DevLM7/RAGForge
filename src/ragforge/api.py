@@ -6,8 +6,10 @@ import json
 import os
 import re
 from collections.abc import Callable
+from itertools import islice
 from pathlib import Path
 from threading import RLock
+from time import perf_counter
 from typing import TypeVar
 
 import numpy as np
@@ -19,10 +21,10 @@ from pydantic import Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .chunking import TextChunker
-from .config import PipelineConfig, atomic_text
+from .config import LoaderConfig, PipelineConfig, atomic_text
 from .evaluation import evaluate, load_dataset
 from .ingestion import FileLoader
-from .models import Document, Metadata, Model, Turn
+from .models import Document, IngestReport, Metadata, Model, Turn
 from .pipeline import RAGPipeline
 
 LEARN = Path(__file__).resolve().parents[2] / "docs" / "learn"
@@ -78,7 +80,8 @@ class Workspace:
             config = self.safe_config(PipelineConfig.model_validate(state["config"]))
             self.pipeline = RAGPipeline(config)
             self.pipeline.ingest_documents(
-                Document.model_validate(row) for row in state["documents"]
+                (Document.model_validate(row) for row in state["documents"]),
+                _restoring_workspace=True,
             )
         else:
             self.pipeline = RAGPipeline(self.default)
@@ -142,20 +145,40 @@ class Workspace:
                 self.save(pipeline)
             except OSError:
                 restored = RAGPipeline(pipeline.config)
-                restored.ingest_documents(previous)
+                restored.ingest_documents(previous, _restoring_workspace=True)
                 self.pipeline = restored
                 raise
             return result
+
+    def ingest_parsed(
+        self, documents: list[Document], config: LoaderConfig, *, started: float | None = None
+    ) -> IngestReport:
+        def apply(pipe: RAGPipeline) -> IngestReport:
+            if pipe.config.loader != config:
+                raise HTTPException(409, "Import settings changed; retry the import")
+            result = pipe.ingest_documents(documents)
+            if started is not None:
+                result = result.model_copy(
+                    update={"indexing_ms": (perf_counter() - started) * 1000}
+                )
+            return result
+
+        return self.mutate(apply)
 
     def configure(self, cfg: PipelineConfig) -> PipelineConfig:
         cfg = self.safe_config(cfg)
         with self.lock:
             current = self.pipeline
+            same_index_settings = (
+                cfg.chunking == current.config.chunking
+                and cfg.preprocessing == current.config.preprocessing
+                and cfg.embedding == current.config.embedding
+            )
             candidate = RAGPipeline(
                 cfg,
                 embedder=current.embedder if cfg.embedding == current.config.embedding else None,
             )
-            candidate.ingest_documents(current.documents)
+            candidate.ingest_documents(current.documents, _restoring_workspace=same_index_settings)
             self.save(candidate)
             self.pipeline = candidate
         return cfg
@@ -280,19 +303,23 @@ def create_app(state_path: str | Path | None = None, docs_root: Path | None = No
         safe_filename(name)
         if request.headers.get("content-type", "").split(";", 1)[0] != "application/octet-stream":
             raise HTTPException(415, "Use application/octet-stream for file bytes")
-        limit = state.pipeline.config.loader.max_bytes
-        body = await bounded_body(request, limit)
+        config = state.pipeline.config.loader
+        body = await bounded_body(request, config.max_bytes)
 
-        def apply(pipe: RAGPipeline):
+        def ingest() -> IngestReport:
             metadata: Metadata = {"filename": name, **({"topic": topic} if topic else {})}
-            docs = FileLoader(pipe.config.loader).parse(name, body, metadata=metadata)
-            return pipe.ingest_documents(docs)
+            documents = FileLoader(config).parse(name, body, metadata=metadata)
+            return state.ingest_parsed(documents, config)
 
-        return await run_in_threadpool(state.mutate, apply)
+        return await run_in_threadpool(ingest)
 
     @app.post("/api/url", dependencies=[Depends(local_intent)])
     def url(data: URLInput):
-        return state.mutate(lambda pipe: pipe.ingest(data.url))
+        started = perf_counter()
+        with state.lock:
+            config = state.pipeline.config.loader
+        documents = FileLoader(config).load_url(data.url)
+        return state.ingest_parsed(documents, config, started=started)
 
     @app.delete("/api/documents/{document_id}", dependencies=[Depends(local_intent)])
     def delete(document_id: str):
@@ -319,7 +346,8 @@ def create_app(state_path: str | Path | None = None, docs_root: Path | None = No
         with state.lock:
             pipe = state.pipeline
             doc = pipe.preprocessor(Document(source="preview", text=data.text))
-            return TextChunker(pipe.config.chunking, pipe.embedder).split(doc)[:500]
+            chunker = TextChunker(pipe.config.chunking, pipe.embedder)
+            return list(islice(chunker.iter_chunks(doc), 500))
 
     @app.post("/api/embeddings", dependencies=[Depends(local_intent)])
     def embeddings(data: Preview):
@@ -387,7 +415,8 @@ def create_app(state_path: str | Path | None = None, docs_root: Path | None = No
         if kind == "python":
             embedded_config = repr(config.model_dump_json())
             code = (
-                "import argparse\nfrom ragforge import PipelineConfig, RAGPipeline\n\n"
+                "import argparse\nimport json\n"
+                "from ragforge import PipelineConfig, RAGPipeline\n\n"
                 f"CONFIG = PipelineConfig.model_validate_json({embedded_config})\n\n"
                 "def main():\n"
                 "    parser = argparse.ArgumentParser()\n"
@@ -396,9 +425,13 @@ def create_app(state_path: str | Path | None = None, docs_root: Path | None = No
                 "    args = parser.parse_args()\n"
                 "    pipeline = RAGPipeline(CONFIG)\n"
                 "    pipeline.ingest(args.documents)\n"
-                "    print(pipeline.query(args.question).model_dump_json(indent=2))\n\n"
+                '    result = pipeline.query(args.question).model_dump(mode="json")\n'
+                "    print(json.dumps(result, indent=2))\n\n"
                 "if __name__ == '__main__':\n"
-                "    main()\n"
+                "    try:\n"
+                "        main()\n"
+                "    except Exception as error:\n"
+                "        raise SystemExit(json.dumps(str(error))) from None\n"
             )
             return PlainTextResponse(code, media_type="text/x-python")
         raise HTTPException(404, "Unknown export format")

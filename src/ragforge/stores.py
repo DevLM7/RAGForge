@@ -11,7 +11,7 @@ from weakref import finalize
 
 import numpy as np
 
-from .config import StoreConfig
+from .config import StoreConfig, validate_service_url
 from .interfaces import Matrix, VectorStore
 from .models import Chunk, Metadata, Retrieved
 from .retrieval import NumpyStore, matches, ranked
@@ -43,14 +43,41 @@ class IndexedStore(NumpyStore):
                 settings = Settings(anonymized_telemetry=False)
                 host = os.environ.get("RAGFORGE_CHROMA_HOST", "").strip()
                 if host:
+                    validate_service_url(host if "://" in host else f"//{host}")
                     token = os.environ.get("RAGFORGE_CHROMA_TOKEN", "")
+                    authenticated = bool(token or settings.chroma_client_auth_provider)
+                    tls = (
+                        host.startswith("https://") or os.environ.get("RAGFORGE_CHROMA_TLS") == "1"
+                    )
+                    if authenticated and (not tls or host.lower().startswith("http://")):
+                        raise ValueError("Chroma authentication requires verified HTTPS")
+                    if authenticated:
+                        verify = settings.chroma_server_ssl_verify
+                        # Chroma accepts both a boolean and a CA bundle path.
+                        if not isinstance(verify, str) or verify.strip().lower() in {
+                            "",
+                            "0",
+                            "1",
+                            "false",
+                            "true",
+                            "no",
+                            "yes",
+                            "off",
+                            "on",
+                        }:
+                            settings.chroma_server_ssl_verify = True
                     self.driver = chromadb.HttpClient(
                         host=host,
                         port=int(os.environ.get("RAGFORGE_CHROMA_PORT", "8000")),
-                        ssl=os.environ.get("RAGFORGE_CHROMA_TLS", "") == "1",
+                        ssl=tls,
                         headers={"Authorization": f"Bearer {token}"} if token else None,
                         settings=settings,
                     )
+                elif settings.chroma_api_impl not in {
+                    "chromadb.api.rust.RustBindingsAPI",
+                    "chromadb.api.segment.SegmentAPI",
+                }:
+                    raise ValueError("set RAGFORGE_CHROMA_HOST for a remote Chroma server")
                 elif sys.platform == "win32":
                     # Chroma native indexing can terminate the Python process on Windows.
                     raise ValueError("set RAGFORGE_CHROMA_HOST for Chroma on Windows")

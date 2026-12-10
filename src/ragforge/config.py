@@ -7,6 +7,7 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import Field, model_validator
@@ -16,6 +17,14 @@ from .models import Model
 
 Strategy = Literal["fixed", "token", "sliding", "recursive", "semantic"]
 Similarity = Literal["cosine", "dot", "euclidean"]
+
+
+def validate_service_url(url: str, *, authenticated: bool = False) -> None:
+    target = urlsplit(url)
+    if target.username is not None or target.password is not None:
+        raise ValueError("Configure service credentials separately from the URL")
+    if authenticated and (target.scheme != "https" or not target.hostname):
+        raise ValueError("Provider authentication requires verified HTTPS")
 
 
 class LoaderConfig(Model):

@@ -2,9 +2,13 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
+import pytest
 from fastapi.testclient import TestClient
 
+from ragforge import ingestion, pipeline
 from ragforge.api import create_app
 
 HEADERS = {"X-RAGForge-Client": "playground"}
@@ -41,7 +45,7 @@ def test_api_complete_workflow(tmp_path):
     exported = tmp_path / "pipeline.py"
     exported.write_text(python, encoding="utf-8")
     example = tmp_path / "example.txt"
-    example.write_text("The battery reserve is 30 percent.", encoding="utf-8")
+    example.write_text("The café battery reserve is 30 percent.", encoding="utf-8")
     execution = subprocess.run(
         [sys.executable, str(exported), str(example), "What is the battery reserve?"],
         capture_output=True,
@@ -49,7 +53,10 @@ def test_api_complete_workflow(tmp_path):
         env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         check=True,
     )
-    assert json.loads(execution.stdout)["sources"]
+    exported_result = json.loads(execution.stdout)
+    assert "café" in exported_result["answer"]
+    assert execution.stdout.isascii()
+    assert exported_result["sources"]
     assert client.get("/api/export/yaml").text.startswith("loader:")
     assert client.post("/api/chunks", json={"text": "One. Two."}).json()[0]["start"] == 0
     projection = client.post("/api/embeddings", json={"text": "a\nb\nc"}).json()
@@ -85,3 +92,102 @@ def test_api_rejects_invalid_requests():
         client.post("/api/url", json={"url": "https://example.org"}, headers=HEADERS).status_code
         == 400
     )
+
+
+@pytest.mark.parametrize("enabled", ["0", "1"])
+@pytest.mark.parametrize("source", ["atlas-notes.json", "file:///atlas-notes.json"])
+def test_url_import_requires_https(monkeypatch, enabled, source):
+    monkeypatch.setenv("RAGFORGE_ALLOW_URLS", enabled)
+    client = TestClient(create_app(), headers=HEADERS)
+    response = client.post("/api/url", json={"url": source})
+    assert response.status_code == 400
+    message = "disabled" if enabled == "0" else "public HTTPS"
+    assert message in response.json()["detail"]
+    assert client.get("/api/workspace").json()["documents"] == []
+
+
+@pytest.mark.parametrize("change_limits", [False, True])
+def test_url_import_fetch_does_not_lock_workspace(monkeypatch, change_limits):
+    monkeypatch.setenv("RAGFORGE_ALLOW_URLS", "1")
+    fetching = Event()
+    release = Event()
+
+    def fetch(url, config):
+        assert config.allow_urls
+        fetching.set()
+        assert release.wait(10)
+        return b"<article>Atlas tide readers use a solar battery.</article>"
+
+    monkeypatch.setattr(ingestion, "public_html", fetch)
+    client = TestClient(create_app(), headers=HEADERS)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        request = workers.submit(
+            client.post, "/api/url", json={"url": "https://example.org/atlas?view=full"}
+        )
+        try:
+            assert fetching.wait(5)
+            workspace = workers.submit(client.get, "/api/workspace").result(timeout=5).json()
+            assert workspace["documents"] == []
+            if change_limits:
+                config = workspace["config"]
+                config["loader"]["max_chars"] -= 1
+                updated = workers.submit(client.put, "/api/config", json=config)
+                assert updated.result(timeout=5).status_code == 200
+        finally:
+            release.set()
+        result = request.result(timeout=5)
+
+    if change_limits:
+        assert result.status_code == 409
+        assert client.get("/api/workspace").json()["documents"] == []
+    else:
+        assert result.status_code == 200, result.text
+        assert result.json()["added"] == 1
+        chunks = client.post("/api/retrieve", json={"question": "solar battery"}).json()
+        assert chunks[0]["chunk"]["source"] == "https://example.org/atlas"
+
+
+def test_saved_semantic_workspace_reopens_after_work_budget_changes(monkeypatch, tmp_path):
+    state = tmp_path / "workspace.json"
+    client = TestClient(create_app(state), headers=HEADERS)
+    config = client.get("/api/workspace").json()["config"]
+    config["chunking"]["strategy"] = "semantic"
+    assert client.put("/api/config", json=config).status_code == 200
+    kwargs = {
+        "headers": {"Content-Type": "application/octet-stream"},
+        "content": b"Atlas forecast. Harbor weather. Ferry schedules.",
+    }
+    assert client.post("/api/documents", params={"name": "atlas.txt"}, **kwargs).status_code == 200
+    monkeypatch.setattr(pipeline, "MAX_SEMANTIC_SEGMENTS", 2)
+
+    reopened = TestClient(create_app(state), headers=HEADERS)
+    workspace = reopened.get("/api/workspace").json()
+    assert [document["source"] for document in workspace["documents"]] == ["atlas.txt"]
+    result = reopened.post("/api/documents", params={"name": "other.txt"}, **kwargs)
+    assert result.status_code == 200 and result.json()["skipped"] == 1
+    kwargs["content"] = b"Two new clouds. A brief shower. A warm afternoon."
+    result = reopened.post("/api/documents", params={"name": "other.txt"}, **kwargs)
+    assert result.status_code == 400
+    assert "sentence limit" in result.json()["detail"]
+
+
+def test_preexisting_token_workspace_reopens_with_stricter_import_limits(monkeypatch, tmp_path):
+    state = tmp_path / "workspace.json"
+    client = TestClient(create_app(state), headers=HEADERS)
+    config = client.get("/api/workspace").json()["config"]
+    config["chunking"].update(strategy="token", size=3, overlap=2)
+    assert client.put("/api/config", json=config).status_code == 200
+    response = client.post(
+        "/api/documents",
+        params={"name": "atlas.txt"},
+        content=b"Harbor lights switch to the reserve battery.",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert response.status_code == 200
+    monkeypatch.setattr(pipeline, "MAX_CHUNK_CHARS", 10)
+    monkeypatch.setattr(pipeline, "MAX_SPARSE_TOKENS", 3)
+    reopened = TestClient(create_app(state), headers=HEADERS)
+    result = reopened.post("/api/retrieve", json={"question": "reserve battery"})
+    assert result.status_code == 200 and result.json()
+    config["retrieval"]["method"] = "bm25"
+    assert reopened.put("/api/config", json=config).status_code == 200

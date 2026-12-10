@@ -4,15 +4,18 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
+from itertools import islice
 from math import log1p
 from typing import Any
 
 import numpy as np
 
 from .config import RetrievalConfig, Similarity
-from .embeddings import tokens
+from .embeddings import TOKEN, tokens
 from .interfaces import Embedder, Matrix, Reranker, VectorStore
 from .models import Chunk, Metadata, Retrieved
+
+MAX_SPARSE_TOKENS = 2_000_000
 
 
 def similarity(matrix: Matrix, vector: Matrix, metric: Similarity = "cosine") -> Matrix:
@@ -81,10 +84,29 @@ class NumpyStore:
 
 
 class BM25:
-    def __init__(self, chunks: Sequence[Chunk], *, k1: float = 1.5, b: float = 0.75):
+    def __init__(
+        self,
+        chunks: Sequence[Chunk],
+        *,
+        k1: float = 1.5,
+        b: float = 0.75,
+        max_tokens: int | None = MAX_SPARSE_TOKENS,
+    ):
         self.chunks = list(chunks)
-        self.counts = [Counter(tokens(chunk.text)) for chunk in chunks]
-        self.lengths = [sum(row.values()) for row in self.counts]
+        self.counts: list[Counter[str]] = []
+        self.lengths: list[int] = []
+        remaining = max_tokens
+        for chunk in self.chunks:
+            matches = TOKEN.finditer(chunk.text.casefold())
+            limited = matches if remaining is None else islice(matches, remaining + 1)
+            counts = Counter(match.group() for match in limited)
+            length = counts.total()
+            if remaining is not None:
+                if length > remaining:
+                    raise ValueError("sparse index token budget exceeded; reduce chunk overlap")
+                remaining -= length
+            self.counts.append(counts)
+            self.lengths.append(length)
         self.average = (sum(self.lengths) / len(chunks) if chunks else 0) or 1
         self.df: Counter[str] = Counter(term for row in self.counts for term in row)
         self.k1, self.b = k1, b
