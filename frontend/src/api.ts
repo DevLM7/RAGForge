@@ -26,13 +26,16 @@ export interface Lesson { slug: string; title: string }
 
 const headers = { 'X-RAGForge-Client': 'playground' }
 async function request(path: string, init: RequestInit = {}) {
-  const response = await fetch('/api' + path, { ...init, headers: { ...headers, ...init.headers } })
+  const options = { ...init, headers: { ...headers, ...init.headers } }
+  const response = import.meta.env.VITE_RAGFORGE_BROWSER === '1'
+    ? await (await import('./browser-api')).browserRequest('/api' + path, options)
+    : await fetch('/api' + path, options)
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
     const message = Array.isArray(data.detail)
       ? data.detail.map((item: {loc: string[]; message: string}) => item.loc.slice(1).join('.') + ' ' + item.message).join('. ')
       : data.detail
-    throw new Error(message || 'Request failed (' + response.status + '). Check that the local API is running.')
+    throw new Error(message || 'Request failed (' + response.status + ').')
   }
   return response
 }

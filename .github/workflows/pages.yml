@@ -1,0 +1,41 @@
+name: Publish playground
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/configure-pages@v5
+      - run: npm --prefix frontend ci
+      - run: npm --prefix frontend run build -- --base "/${GITHUB_REPOSITORY#*/}/"
+        env:
+          VITE_RAGFORGE_BROWSER: '1'
+      - run: git archive --format=zip -o frontend/dist/ragforge-browser.zip HEAD src/ragforge docs/learn
+      - run: python3 scripts/build_browser_runtime.py frontend/dist/runtime
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+      - uses: actions/deploy-pages@v4
+        id: deployment
