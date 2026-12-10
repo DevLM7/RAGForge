@@ -14,4 +14,3 @@ retrieval:
   top_k: 4
 generation:
   provider: mock
-

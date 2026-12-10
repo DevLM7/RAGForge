@@ -1,0 +1,47 @@
+site_name: RAGForge
+site_description: Learn, build, evaluate, and deploy retrieval-augmented generation.
+theme:
+  name: material
+  palette:
+    primary: deep purple
+    accent: teal
+  features:
+    - navigation.sections
+    - content.code.copy
+markdown_extensions:
+  - admonition
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Architecture: architecture.md
+  - SDK reference: api.md
+  - Integrations: integrations.md
+  - Evaluation: evaluation.md
+  - Deployment: deployment.md
+  - FAQ: faq.md
+  - Curriculum:
+      - Roadmap: learn/index.md
+      - 01 · Introduction: learn/01-introduction/README.md
+      - 02 · Ingestion: learn/02-ingestion/README.md
+      - 03 · Chunking: learn/03-chunking/README.md
+      - 04 · Embeddings: learn/04-embeddings/README.md
+      - 05 · Similarity: learn/05-similarity/README.md
+      - 06 · Vector stores: learn/06-vector-stores/README.md
+      - 07 · Basic RAG: learn/07-basic-pipeline/README.md
+      - 08 · Hybrid retrieval: learn/08-hybrid-retrieval/README.md
+      - 09 · Query transforms: learn/09-query-transforms/README.md
+      - 10 · Reranking: learn/10-reranking/README.md
+      - 11 · Citations: learn/11-prompt-citations/README.md
+      - 12 · Conversation: learn/12-conversation/README.md
+      - 13 · Evaluation: learn/13-evaluation/README.md
+      - 14 · Multimodal: learn/14-multimodal/README.md
+      - 15 · Controlled agents: learn/15-agentic/README.md
+      - 16 · Graph retrieval: learn/16-graph/README.md
+      - 17 · Security: learn/17-security/README.md
+      - 18 · Production: learn/18-production/README.md

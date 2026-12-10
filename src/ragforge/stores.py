@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from collections.abc import Sequence
+from typing import Any
 from uuid import uuid4
+from weakref import finalize
 
 import numpy as np
 
@@ -24,7 +28,9 @@ class IndexedStore(NumpyStore):
     def __init__(self, config: StoreConfig):
         super().__init__(config.metric)
         self.backend = config.backend
-        self.index = None
+        self.driver: Any
+        self.index: Any = None
+        self.chroma_cleanup: finalize | None = None
         try:
             if self.backend == "faiss":
                 import faiss
@@ -32,8 +38,24 @@ class IndexedStore(NumpyStore):
                 self.driver = faiss
             elif self.backend == "chroma":
                 import chromadb
+                from chromadb.config import Settings
 
-                self.driver = chromadb.EphemeralClient()
+                settings = Settings(anonymized_telemetry=False)
+                host = os.environ.get("RAGFORGE_CHROMA_HOST", "").strip()
+                if host:
+                    token = os.environ.get("RAGFORGE_CHROMA_TOKEN", "")
+                    self.driver = chromadb.HttpClient(
+                        host=host,
+                        port=int(os.environ.get("RAGFORGE_CHROMA_PORT", "8000")),
+                        ssl=os.environ.get("RAGFORGE_CHROMA_TLS", "") == "1",
+                        headers={"Authorization": f"Bearer {token}"} if token else None,
+                        settings=settings,
+                    )
+                elif sys.platform == "win32":
+                    # Chroma native indexing can terminate the Python process on Windows.
+                    raise ValueError("set RAGFORGE_CHROMA_HOST for Chroma on Windows")
+                else:
+                    self.driver = chromadb.EphemeralClient(settings=settings)
             elif self.backend == "qdrant":
                 from qdrant_client import QdrantClient
 
@@ -48,7 +70,7 @@ class IndexedStore(NumpyStore):
         validator.chunks, validator.vectors = self.chunks, self.vectors
         validator.replace(chunks, vectors)
         previous = self.index
-        index = None
+        index: Any = None
         name = f"ragforge-{uuid4().hex}"
         try:
             if chunks and self.backend == "faiss":
@@ -96,9 +118,16 @@ class IndexedStore(NumpyStore):
         self.chunks, self.vectors, self.index = validator.chunks, validator.vectors, index
         if previous is not None and self.backend != "faiss":
             self._discard(previous.name if self.backend == "chroma" else previous)
+        if self.chroma_cleanup is not None:
+            self.chroma_cleanup.detach()
+            self.chroma_cleanup = None
+        if self.backend == "chroma" and index is not None:
+            self.chroma_cleanup = finalize(self, discard_chroma, self.driver, name)
 
     def _discard(self, name: str) -> None:
-        if self.backend in {"chroma", "qdrant"}:
+        if self.backend == "chroma":
+            discard_chroma(self.driver, name)
+        elif self.backend == "qdrant":
             try:
                 self.driver.delete_collection(name)
             except Exception:
@@ -158,7 +187,9 @@ class IndexedStore(NumpyStore):
             from qdrant_client import models
 
             condition = (
-                models.Filter(must=[models.HasIdCondition(has_id=indexes)]) if metadata else None
+                models.Filter(must=[models.HasIdCondition(has_id=list(indexes))])
+                if metadata
+                else None
             )
             result = self.driver.query_points(
                 self.index,
@@ -184,3 +215,11 @@ class IndexedStore(NumpyStore):
 
 def make_store(config: StoreConfig) -> VectorStore:
     return NumpyStore(config.metric) if config.backend == "numpy" else IndexedStore(config)
+
+
+def discard_chroma(client: Any, name: str) -> None:
+    try:
+        client.delete_collection(name)
+    except Exception:
+        # Remote unavailability during cleanup cannot invalidate an already completed query.
+        pass

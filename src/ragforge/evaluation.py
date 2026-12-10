@@ -222,7 +222,7 @@ def csv_text(rows: Sequence[dict]) -> str:
     stream = io.StringIO(newline="")
     if rows:
         columns = list(dict.fromkeys(key for row in rows for key in row))
-        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer = csv.DictWriter(stream, fieldnames=columns, lineterminator="\n")
         writer.writeheader()
         for row in rows:
             writer.writerow(

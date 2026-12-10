@@ -8,7 +8,7 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 
-from .models import Chunk, Citation, Document, Generated, Metadata, Retrieved, Turn
+from .models import Chunk, Citation, Document, Generated, Metadata, Response, Retrieved, Turn
 
 Matrix = NDArray[np.float32]
 
@@ -65,7 +65,7 @@ class StreamingGenerator(Generator, Protocol):
 class Pipeline(Protocol):
     def query(
         self, question: str, *, metadata: Metadata | None = None, history: Sequence[Turn] = ()
-    ) -> object: ...
+    ) -> Response: ...
 
 
 class EvaluationMetric(Protocol):

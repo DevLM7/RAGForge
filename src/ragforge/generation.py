@@ -164,9 +164,6 @@ class HTTPGenerator:
         body["max_completion_tokens" if self.name == "openai" else "max_tokens"] = cfg.max_tokens
         return self.base + "/chat/completions", body
 
-    def _check(self, response: httpx.Response) -> None:
-        response.raise_for_status()
-
     def _pause_or_fail(self, attempt: int, error: httpx.HTTPError) -> None:
         retryable = not isinstance(error, httpx.HTTPStatusError) or error.response.status_code in {
             408,
@@ -192,7 +189,7 @@ class HTTPGenerator:
                 response = httpx.post(
                     url, headers=self.headers, json=body, timeout=self.config.timeout
                 )
-                self._check(response)
+                response.raise_for_status()
                 data = response.json()
                 usage = data.get("usage", {})
                 if self.name == "anthropic":
@@ -235,7 +232,7 @@ class HTTPGenerator:
                 with httpx.stream(
                     "POST", url, headers=self.headers, json=body, timeout=self.config.timeout
                 ) as response:
-                    self._check(response)
+                    response.raise_for_status()
                     for line in response.iter_lines():
                         if self.name != "ollama":
                             if not line.startswith("data:"):

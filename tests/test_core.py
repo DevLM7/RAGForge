@@ -148,7 +148,7 @@ def test_rank_metrics_and_measured_benchmark():
     pipe = RAGPipeline()
     pipe.ingest_documents(ds.documents)
     result = evaluate(pipe, ds.cases)
-    assert result["questions"] == 8 and result["summary"]["hit_rate"] > 0.5
+    assert result["questions"] == 12 and result["summary"]["hit_rate"] > 0.5
     [row] = benchmark({"default": PipelineConfig()}, ds, repeats=1)
     assert row["indexing_ms"] > 0 and row["python_peak_kib"] > 0
 

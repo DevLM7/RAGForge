@@ -1,0 +1,39 @@
+services:
+  backend:
+    build:
+      context: .
+      args:
+        EXTRAS: ${RAGFORGE_EXTRAS:-api,parsers}
+    environment:
+      RAGFORGE_ALLOWED_HOSTS: ${RAGFORGE_ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
+      RAGFORGE_ALLOW_URLS: ${RAGFORGE_ALLOW_URLS:-0}
+      RAGFORGE_URL_HOSTS: ${RAGFORGE_URL_HOSTS:-}
+      RAGFORGE_ALLOW_OCR: ${RAGFORGE_ALLOW_OCR:-0}
+      RAGFORGE_ALLOWED_NEURAL_MODELS: ${RAGFORGE_ALLOWED_NEURAL_MODELS:-}
+      RAGFORGE_OPENAI_BASE_URL: ${RAGFORGE_OPENAI_BASE_URL:-}
+      RAGFORGE_OPENAI_API_KEY: ${RAGFORGE_OPENAI_API_KEY:-}
+      RAGFORGE_CHROMA_HOST: ${RAGFORGE_CHROMA_HOST:-}
+      RAGFORGE_CHROMA_PORT: ${RAGFORGE_CHROMA_PORT:-8000}
+      RAGFORGE_CHROMA_TLS: ${RAGFORGE_CHROMA_TLS:-0}
+      RAGFORGE_CHROMA_TOKEN: ${RAGFORGE_CHROMA_TOKEN:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
+      HF_HOME: /data/model-cache
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ragforge-data:/data
+    init: true
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  ragforge-data:

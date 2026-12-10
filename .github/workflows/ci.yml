@@ -1,0 +1,68 @@
+name: Continuous integration
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  python:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ['3.10', '3.12', '3.13']
+        exclude:
+          - {os: windows-latest, python: '3.10'}
+          - {os: windows-latest, python: '3.13'}
+          - {os: macos-latest, python: '3.10'}
+          - {os: macos-latest, python: '3.13'}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: python -m pip install -e ".[api,parsers,dev,docs,notebooks]"
+      - run: ruff check src tests docs/learn examples scripts
+      - run: ruff format --check src tests docs/learn examples scripts
+      - run: mypy src/ragforge
+      - run: python -m pytest
+      - run: python scripts/check_lessons.py --notebooks
+        if: runner.os == 'Linux' && matrix.python == '3.12'
+      - run: python scripts/check_lessons.py
+        if: runner.os != 'Linux' || matrix.python != '3.12'
+      - run: mkdocs build --strict
+      - run: python -m build
+      - run: python -m twine check dist/*
+
+  vector-adapters:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -e ".[dev,faiss,chroma,qdrant]"
+      - run: python -m pytest tests/test_integrations.py
+
+  playground:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: python -m pip install -e ".[api,parsers]"
+      - run: npm --prefix frontend ci
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: npm --prefix frontend test
+      - run: docker compose config --quiet
+      - run: docker compose build

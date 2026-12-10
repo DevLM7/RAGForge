@@ -1,4 +1,5 @@
 import json
+import sys
 
 import httpx
 import pytest
@@ -120,7 +121,7 @@ def test_provider_stream_keeps_raw_and_validated_paths(monkeypatch):
         ("qdrant", "qdrant_client"),
     ],
 )
-def test_optional_stores(adapter, module, tmp_path):
+def test_optional_stores(adapter, module, tmp_path, monkeypatch):
     pytest.importorskip(module)
     cfg = PipelineConfig.model_validate(
         {
@@ -128,6 +129,11 @@ def test_optional_stores(adapter, module, tmp_path):
             "retrieval": {"method": "dense"},
         }
     )
+    if adapter == "chroma" and sys.platform == "win32":
+        monkeypatch.delenv("RAGFORGE_CHROMA_HOST", raising=False)
+        with pytest.raises(ValueError, match="RAGFORGE_CHROMA_HOST"):
+            RAGPipeline(cfg)
+        return
     pipe = RAGPipeline(cfg)
     docs = [
         Document(source="solar", text="Solar battery storage.", metadata={"topic": "energy"}),
@@ -141,3 +147,52 @@ def test_optional_stores(adapter, module, tmp_path):
     )
     assert reopened.delete_document(docs[0].id)
     assert reopened.retrieve("solar battery storage", metadata={"topic": "energy"}) == []
+
+
+def test_chroma_http_adapter(monkeypatch):
+    chromadb = pytest.importorskip("chromadb")
+    monkeypatch.setenv("RAGFORGE_CHROMA_HOST", "chroma.invalid")
+    monkeypatch.setenv("RAGFORGE_CHROMA_PORT", "8443")
+    monkeypatch.setenv("RAGFORGE_CHROMA_TLS", "1")
+    monkeypatch.setenv("RAGFORGE_CHROMA_TOKEN", "unit-test")
+    observed = {}
+
+    class Collection:
+        def __init__(self, name):
+            self.name = name
+
+        def add(self, ids, embeddings):
+            observed["ids"] = ids
+            assert len(ids) == len(embeddings)
+
+        def query(self, *, ids, **kwargs):
+            assert ids is not None and len(ids) == 1 and ids[0] in observed["ids"]
+            return {"ids": [ids], "distances": [[0.2]]}
+
+    class Client:
+        def create_collection(self, name, **kwargs):
+            return Collection(name)
+
+        def delete_collection(self, name):
+            observed["deleted"] = name
+
+    def connect(**kwargs):
+        observed["connection"] = kwargs
+        return Client()
+
+    monkeypatch.setattr(chromadb, "HttpClient", connect)
+    pipe = RAGPipeline(
+        PipelineConfig.model_validate(
+            {
+                "store": {"backend": "chroma"},
+                "retrieval": {"method": "dense"},
+            }
+        )
+    )
+    doc = Document(source="solar", text="Solar battery storage.", metadata={"topic": "energy"})
+    pipe.ingest_documents([doc])
+    assert observed["connection"]["host"] == "chroma.invalid"
+    assert observed["connection"]["ssl"] and observed["connection"]["port"] == 8443
+    assert observed["connection"]["headers"] == {"Authorization": "Bearer unit-test"}
+    assert pipe.retrieve("battery", metadata={"topic": "energy"})[0].score == pytest.approx(0.8)
+    assert pipe.delete_document(doc.id) and observed["deleted"].startswith("ragforge-")

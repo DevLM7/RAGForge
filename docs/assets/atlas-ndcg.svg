@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 426" role="img" aria-label="Measured nDCG at three for Atlas benchmark configurations">
+<rect width="720" height="426" rx="12" fill="#f5f7ff"/>
+<g font-family="system-ui,sans-serif" fill="#202842" font-size="14">
+<text x="22" y="30" font-weight="700">Atlas benchmark · nDCG@3</text>
+<text x="22" y="63">fixed/dense/hash384</text>
+<rect x="285" y="49" width="340" height="15" rx="4" fill="#e3e7f6"/>
+<rect x="285" y="49" width="238.37" height="15" rx="4" fill="#544de8"/>
+<text x="638" y="63">0.701</text>
+<text x="22" y="94">fixed/bm25/hash384</text>
+<rect x="285" y="80" width="340" height="15" rx="4" fill="#e3e7f6"/>
+<rect x="285" y="80" width="269.77" height="15" rx="4" fill="#544de8"/>
+<text x="638" y="94">0.793</text>
+<text x="22" y="125">fixed/hybrid/hash384</text>
+<rect x="285" y="111" width="340" height="15" rx="4" fill="#e3e7f6"/>
+<rect x="285" y="111" width="256.25" height="15" rx="4" fill="#544de8"/>
+<text x="638" y="125">0.754</text>
+<text x="22" y="156">recursive/dense/hash384</text>
+<rect x="285" y="142" width="340" height="15" rx="4" fill="#e3e7f6"/>
+<rect x="285" y="142" width="252.54" height="15" rx="4" fill="#544de8"/>
+<text x="638" y="156">0.743</text>
+<text x="22" y="187">recursive/bm25/hash384</text>
+<rect x="285" y="173" width="340" height="15" rx="4" fill="#e3e7f6"/>
+<rect x="285" y="173" width="269.77" height="15" rx="4" fill="#544de8"/>
+<text x="638" y="187">0.793</text>
+<text x="22" y="218">recursive/hybrid/hash384</text>
+<rect x="285" y="204" width="340" height="15" rx="4" fill="#e3e7f6"/>
+<rect x="285" y="204" width="266.70" height="15" rx="4" fill="#544de8"/>
+<text x="638" y="218">0.784</text>
+<text x="22" y="249">token/dense/hash384</text>
+<rect x="285" y="235" width="340" height="15" rx="4" fill="#e3e7f6"/>
+<rect x="285" y="235" width="226.67" height="15" rx="4" fill="#544de8"/>
+<text x="638" y="249">0.667</text>
+<text x="22" y="280">token/bm25/hash384</text>
+<rect x="285" y="266" width="340" height="15" rx="4" fill="#e3e7f6"/>
+<rect x="285" y="266" width="269.77" height="15" rx="4" fill="#544de8"/>
+<text x="638" y="280">0.793</text>
+<text x="22" y="311">token/hybrid/hash384</text>
+<rect x="285" y="297" width="340" height="15" rx="4" fill="#e3e7f6"/>
+<rect x="285" y="297" width="259.31" height="15" rx="4" fill="#544de8"/>
+<text x="638" y="311">0.763</text>
+<text x="22" y="342">recursive/hybrid/hash128</text>
+<rect x="285" y="328" width="340" height="15" rx="4" fill="#e3e7f6"/>
+<rect x="285" y="328" width="282.31" height="15" rx="4" fill="#544de8"/>
+<text x="638" y="342">0.830</text>
+<text x="22" y="373">recursive/hybrid/MiniLM</text>
+<rect x="285" y="359" width="340" height="15" rx="4" fill="#e3e7f6"/>
+<rect x="285" y="359" width="324.62" height="15" rx="4" fill="#544de8"/>
+<text x="638" y="373">0.955</text>
+</g></svg>

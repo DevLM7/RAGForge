@@ -2,15 +2,15 @@
 
 | Milestone | Acceptance criteria | Status |
 | --- | --- | --- |
-| 1. Repository architecture | Python package, frontend, curriculum and deployment boundaries documented | In progress |
-| 2. Foundations | NumPy similarity, chunking and offline query verified | Pending |
-| 3. SDK and integrations | Typed pluggable components, bounded loaders, persistence and optional adapters | Pending |
-| 4. Curriculum | Eighteen lessons with independently executable examples and notebooks | Pending |
-| 5. Evaluation | Judged original corpus, metrics, repeatable benchmark and exports | Pending |
-| 6. Playground | Real API-backed React workflows and executable configuration exports | Pending |
-| 7. Advanced RAG | Query transformations, conversation, multimodal and graph demonstrations | Pending |
-| 8. Delivery | Documentation, automated checks and Docker examples | Pending |
-| 9. Verification | Clean installation, actual measurements and known limitations recorded | Pending |
+| 1. Repository architecture | Define SDK, API, web, teaching and deployment boundaries | Implemented |
+| 2. Foundations | Run offline ingestion, NumPy scoring, BM25 and citation-backed query | Verified |
+| 3. SDK and integrations | Validate pluggable stages, bounded parsers, incremental indexing and adapters | Implemented. See the adapter verification matrix in PROGRESS.md |
+| 4. Curriculum | 18 lessons with examples, notebooks, exercises, solutions and primary references | Implemented. Every example and notebook was executed |
+| 5. Evaluation | Score the judged Atlas dataset and export measured JSON, CSV and a chart | Verified |
+| 6. Playground | Test live API workflows, configuration changes, inspection and exports | Verified in Chromium |
+| 7. Advanced RAG | Demonstrate controlled retrieval, graph traversal, query transforms and multimodal concepts | Implemented. Live model coverage is listed in PROGRESS.md |
+| 8. Delivery | Build documentation and Python artifacts, add CI and Compose | Verified locally where tooling is available |
+| 9. Verification | Record checks, limitations and reproducible commands | See [PROGRESS.md](PROGRESS.md) |
 
-`src/ragforge` owns the toolkit and API. It has a NumPy reference path and imports optional integrations only when selected. `frontend` owns the playground. `docs/learn` owns each lesson and exercise. `tests` verifies the SDK, CLI and API. The playground is a single trusted-user deployment.
+`src/ragforge` owns the typed toolkit, CLI and API. `frontend` owns the React playground. `docs/learn` owns the curriculum. `tests` verifies the SDK, CLI and API. The authoring and access boundary for the playground is one trusted local user.
 

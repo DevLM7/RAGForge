@@ -28,7 +28,17 @@ from .interfaces import (
     StreamingGenerator,
     VectorStore,
 )
-from .models import Chunk, Document, Generated, IngestReport, Metadata, Response, Retrieved, Turn
+from .models import (
+    Chunk,
+    Citation,
+    Document,
+    Generated,
+    IngestReport,
+    Metadata,
+    Response,
+    Retrieved,
+    Turn,
+)
 from .retrieval import BM25, HybridRetriever, make_reranker
 from .stores import make_store
 
@@ -301,7 +311,7 @@ class RAGPipeline:
 
     def _prepare(
         self, question: str, metadata: Metadata | None, history: Sequence[Turn]
-    ) -> tuple[list[Retrieved], str, str, list, float]:
+    ) -> tuple[list[Retrieved], str, str, list[Citation], float]:
         question = question.strip()
         if not question or len(question) > 2000:
             raise ValueError("question must contain 1 to 2000 characters")

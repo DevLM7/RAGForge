@@ -1,0 +1,12 @@
+.git
+.venv
+.env
+.ragforge
+**/__pycache__
+**/.pytest_cache
+frontend/node_modules
+frontend/dist
+frontend/test-results
+site
+dist
+build

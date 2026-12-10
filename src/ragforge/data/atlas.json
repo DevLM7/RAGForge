@@ -15,7 +15,10 @@
     {"question":"Where does the first weekday Juniper ferry depart?","answer":"North Pier","relevance":{"atlas/transit.md":2}},
     {"question":"When does the Willow Wetland close its eastern boardwalk?","answer":"March through May","relevance":{"atlas/wetland.md":2}},
     {"question":"Which sites record or transmit measurements every 15 minutes?","answer":"Orchard Station and the Ridge observatory","relevance":{"atlas/orchard.md":2,"atlas/weather.md":2}},
-    {"question":"What percentage charge is reserved for emergency lighting?","answer":"30 percent","relevance":{"atlas/microgrid.md":2}}
+    {"question":"What percentage charge is reserved for emergency lighting?","answer":"30 percent","relevance":{"atlas/microgrid.md":2}},
+    {"question":"Which dock should a cyclist use to board the morning boat?","answer":"North Pier","relevance":{"atlas/transit.md":2}},
+    {"question":"What equipment can members take home to fix their belongings?","answer":"one repair tool kit","relevance":{"atlas/library.md":2}},
+    {"question":"What vegetation helps mitigate runoff after precipitation?","answer":"native sedges","relevance":{"atlas/wetland.md":2}},
+    {"question":"Which installations check water conditions on a regular cadence?","answer":"Orchard Station and the Ridge observatory","relevance":{"atlas/orchard.md":2,"atlas/weather.md":1}}
   ]
 }
-
