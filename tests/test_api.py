@@ -94,6 +94,42 @@ def test_api_rejects_invalid_requests():
     )
 
 
+def test_public_demo_uses_only_atlas_and_blocks_workspace_changes(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAGFORGE_ALLOW_URLS", "1")
+    state_path = tmp_path / "workspace.json"
+    state_path.write_text("private workspace sentinel", encoding="utf-8")
+    client = TestClient(create_app(state_path, public_demo=True), headers=HEADERS)
+    assert client.get("/api/health").json()["persistent"] is False
+    workspace = client.get("/api/workspace").json()
+    assert workspace["public_demo"] and workspace["demo"]
+    assert len(workspace["documents"]) == 6
+    assert workspace["config"]["loader"]["allow_urls"] is False
+
+    result = client.post(
+        "/api/query",
+        json={"question": "What percentage charge is reserved for emergency lighting?"},
+    )
+    assert result.status_code == 200
+    assert "30 percent" in result.json()["answer"]
+    assert result.json()["sources"][0]["source"] == "atlas/microgrid.md"
+
+    denied = [
+        client.post("/api/demo", json={}),
+        client.post("/api/documents?name=note.txt", content=b"hello"),
+        client.post("/api/url", json={"url": "https://example.org"}),
+        client.delete("/api/documents/" + workspace["documents"][0]["id"]),
+        client.put("/api/config", json=workspace["config"]),
+    ]
+    assert all(response.status_code == 403 for response in denied)
+    assert state_path.read_text(encoding="utf-8") == "private workspace sentinel"
+
+    baseline = workspace["config"]
+    bm25 = {**baseline, "retrieval": {**baseline["retrieval"], "method": "bm25"}}
+    assert client.post("/api/compare", json={"configs": [baseline, bm25]}).status_code == 200
+    remote = {**baseline, "embedding": {**baseline["embedding"], "provider": "openai"}}
+    assert client.post("/api/compare", json={"configs": [baseline, remote]}).status_code == 400
+
+
 @pytest.mark.parametrize("enabled", ["0", "1"])
 @pytest.mark.parametrize("source", ["atlas-notes.json", "file:///atlas-notes.json"])
 def test_url_import_requires_https(monkeypatch, enabled, source):

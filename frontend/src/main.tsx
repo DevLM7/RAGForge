@@ -75,24 +75,26 @@ function App() {
     download(kind === 'python' ? 'pipeline.py' : 'ragforge.yaml', await getText('/export/' + kind))
   }, 'Active configuration downloaded.')
   const title = nav.find(item => item[0] === route)?.[1] ?? 'Overview'
-  let content: ReactNode = <div className="panel">Connecting to the local API…</div>
+  let content: ReactNode = <div className="panel">Connecting to RAGForge…</div>
   if (route === 'learn') content = <Learn run={run} />
   else if (workspace && draft) {
     if (route === 'overview') content = <Overview workspace={workspace} loadDemo={loadDemo} busy={busy} />
     if (route === 'documents') content = <Documents workspace={workspace} busy={busy} run={run} refresh={refresh} loadDemo={loadDemo} />
     if (route === 'pipeline' || route === 'settings') content = <>
       {route === 'pipeline' && <PipelineFlow config={draft} theme={theme} />}
-      <form onSubmit={apply} className="panel grid gap-5">
+      {workspace.public_demo ? <section className="panel"><h2>Atlas pipeline</h2>
+        <p>The public workspace uses a fixed pipeline. <a className="text-link" href="#compare">Compare retrieval methods</a> on the same Atlas documents.</p>
+      </section> : <form onSubmit={apply} className="panel grid gap-5">
         <div className="section-head"><div><h2>{route === 'pipeline' ? 'Stage configuration' : 'Workspace configuration'}</h2><p>Applying changes rebuilds the active index from the stored documents.</p></div></div>
         <ConfigEditor config={draft} onChange={setDraft} />
         <div className="actions"><button className="button primary" disabled={busy} type="submit">Apply configuration</button>
           <button className="button" disabled={busy} type="button" onClick={() => setDraft(workspace.config)}>Reset changes</button></div>
-      </form>
+      </form>}
       <div className="panel flex flex-wrap items-center justify-between gap-3"><div><h2>Export active pipeline</h2><p>Download the last applied configuration.</p></div>
         <div className="actions"><button className="button" disabled={busy} onClick={() => exportFile('yaml')}><ArrowDownToLine size={16} /> YAML</button>
         <button className="button" disabled={busy} onClick={() => exportFile('python')}><Braces size={16} /> Python</button></div></div>
     </>
-    if (route === 'compare') content = <CompareLab busy={busy} run={run} active={workspace.config} />
+    if (route === 'compare') content = <CompareLab busy={busy} run={run} active={workspace.config} publicDemo={workspace.public_demo} />
     if (route === 'chunking' || route === 'embeddings' || route === 'retrieval' || route === 'query' || route === 'evaluation') {
       content = <Probe key={route} mode={route} workspace={workspace} run={run} busy={busy} />
     }
@@ -103,12 +105,12 @@ function App() {
     <aside className={'sidebar' + (menu ? ' sidebar-open' : '')}>
       <a className="logo" href="#overview" aria-label="RAGForge overview"><span className="logo-icon"><Layers3 size={21} /></span><span>RAG<span className="logo-accent">Forge</span><small>RETRIEVAL WORKSPACE</small></span></a>
       <nav aria-label="Main navigation">
-        {nav.map(([id, label, Icon], index) => <div key={id}>
+        {nav.map(([id, label, Icon], index) => id === 'settings' && workspace?.public_demo ? null : <div key={id}>
           {(index === 0 || index === 7 || index === 9) && <div className="nav-group">{index === 0 ? 'WORKSPACE' : index === 7 ? 'EXPERIMENTS' : 'RESOURCES'}</div>}
           <a href={'#' + id} className={route === id ? 'nav-link selected' : 'nav-link'} aria-current={route === id ? 'page' : undefined}><Icon size={17} />{label}</a>
         </div>)}
       </nav>
-      <div className="sidebar-foot"><span className="status-dot" /> Local workspace</div>
+      <div className="sidebar-foot"><span className="status-dot" /> {workspace?.public_demo ? 'Public Atlas demo' : 'Local workspace'}</div>
     </aside>
     <div className="main-column">
       <header className="topbar">
@@ -142,10 +144,10 @@ function Overview({ workspace, loadDemo, busy }: { workspace: Workspace; loadDem
       <div className="hero-copy">
         <div className="hero-kicker"><span className="status-dot" /> LOCAL-FIRST RAG PLAYGROUND</div>
         <h1>Retrieval workspace</h1>
-        <p>{descriptions.overview}</p>
+        <p>{workspace.public_demo ? 'Ask the Atlas sample documents a question, inspect its sources, or compare retrieval methods.' : descriptions.overview}</p>
         <div className="actions">
           <a className="button primary" href="#query"><Play size={16} /> Open playground</a>
-          <button className="button" disabled={busy} onClick={loadDemo}><Database size={16} /> {workspace.demo ? 'Reload Atlas demo' : 'Load Atlas demo'}</button>
+          {!workspace.public_demo && <button className="button" disabled={busy} onClick={loadDemo}><Database size={16} /> {workspace.demo ? 'Reload Atlas demo' : 'Load Atlas demo'}</button>}
         </div>
       </div>
       <div className="hero-art" aria-hidden="true"><div className="hero-ring ring-outer" /><div className="hero-ring ring-inner" /><div className="hero-edge edge-one" /><div className="hero-edge edge-two" />
@@ -156,14 +158,14 @@ function Overview({ workspace, loadDemo, busy }: { workspace: Workspace; loadDem
       <div className="stat-label"><Icon size={16} />{label}</div><strong>{value}</strong><p>{foot}</p>
     </article>)}</div>
     <section className="panel">
-      <div className="section-head"><div><h2>Active pipeline</h2><p>Follow a document from ingestion to a cited response.</p></div><a className="text-link" href="#pipeline">Configure <ArrowRight size={15}/></a></div>
+      <div className="section-head"><div><h2>Active pipeline</h2><p>Follow a document from ingestion to a cited response.</p></div><a className="text-link" href="#pipeline">{workspace.public_demo ? 'Inspect pipeline' : 'Configure'} <ArrowRight size={15}/></a></div>
       <div className="stages">{[
         ['Load', cfg.loader.allow_urls ? 'Files & HTTPS' : 'Files', FileStack], ['Chunk', cfg.chunking.strategy, Layers3], ['Embed', cfg.embedding.provider, Box],
         ['Index', cfg.store.backend, Database], ['Retrieve', cfg.retrieval.method, ScanSearch], ['Generate', cfg.generation.provider, Sparkles],
       ].map(([name, value, Icon]) => { const StageIcon = Icon as typeof Box; return <div key={String(name)} className="stage"><StageIcon size={19} /><strong>{String(name)}</strong><span>{String(value)}</span></div> })}</div>
     </section>
     <section className="panel">
-      <div className="section-head"><div><h2>Indexed sources</h2><p>{workspace.documents.length ? 'Documents available to the active pipeline.' : 'Add documents or load the Atlas demo to start retrieving evidence.'}</p></div><a className="text-link" href="#documents">Manage documents <ArrowRight size={15}/></a></div>
+      <div className="section-head"><div><h2>Indexed sources</h2><p>{workspace.documents.length ? 'Documents available to the active pipeline.' : 'Add documents or load the Atlas demo to start retrieving evidence.'}</p></div><a className="text-link" href="#documents">{workspace.public_demo ? 'View documents' : 'Manage documents'} <ArrowRight size={15}/></a></div>
       {workspace.documents.length > 0 && <div className="source-list">{workspace.documents.slice(0, 4).map(doc => <div key={doc.id}><FileStack size={16}/><span>{doc.source}{doc.page ? ' · page ' + doc.page : ''}</span><small>{doc.chunks} {doc.chunks === 1 ? 'chunk' : 'chunks'}</small></div>)}</div>}
     </section>
   </>

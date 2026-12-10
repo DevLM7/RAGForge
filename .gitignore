@@ -15,4 +15,6 @@ playwright-report/
 .env
 .ragforge/
 ragforge-index.json
+.vercel/
+/public/
 *.tmp

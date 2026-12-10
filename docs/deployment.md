@@ -1,5 +1,19 @@
 # Deployment
 
+## Public Atlas demo
+
+The Vercel deployment uses `app.py` and serves the React playground with the six Atlas documents already indexed. Visitors can ask questions, inspect citations, explore the labs, and compare retrieval methods. The public workspace uses a fixed offline pipeline and does not accept uploads, remote URLs, or shared configuration edits. It needs no provider API keys.
+
+To preview this mode locally, build the frontend and start the public entry point.
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run build -- --outDir ../public
+python -m uvicorn app:app --port 8000
+```
+
+Open [the public-mode preview](http://127.0.0.1:8000). Vercel runs the frontend build from `vercel.json` on deployment.
+
 ## Local Compose
 
 ```sh

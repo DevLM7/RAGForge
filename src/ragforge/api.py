@@ -59,24 +59,26 @@ class Compare(Model):
 
 
 class Workspace:
-    def __init__(self, path: Path | None):
-        self.path = path
+    def __init__(self, path: Path | None, *, public_demo: bool = False):
+        self.path = None if public_demo else path
         self.lock = RLock()
         self.dataset = load_dataset()
-        self.default = PipelineConfig.model_validate(
-            {
-                "loader": {
-                    "allow_urls": os.getenv("RAGFORGE_ALLOW_URLS", "") == "1",
-                    "url_hosts": tuple(
-                        host.strip()
-                        for host in os.getenv("RAGFORGE_URL_HOSTS", "").split(",")
-                        if host.strip()
-                    ),
+        self.default = PipelineConfig()
+        if not public_demo:
+            self.default = PipelineConfig.model_validate(
+                {
+                    "loader": {
+                        "allow_urls": os.getenv("RAGFORGE_ALLOW_URLS", "") == "1",
+                        "url_hosts": tuple(
+                            host.strip()
+                            for host in os.getenv("RAGFORGE_URL_HOSTS", "").split(",")
+                            if host.strip()
+                        ),
+                    }
                 }
-            }
-        )
-        if path and path.exists():
-            state = json.loads(path.read_text(encoding="utf-8"))
+            )
+        if self.path and self.path.exists():
+            state = json.loads(self.path.read_text(encoding="utf-8"))
             config = self.safe_config(PipelineConfig.model_validate(state["config"]))
             self.pipeline = RAGPipeline(config)
             self.pipeline.ingest_documents(
@@ -85,6 +87,8 @@ class Workspace:
             )
         else:
             self.pipeline = RAGPipeline(self.default)
+        if public_demo:
+            self.pipeline.ingest_documents(self.dataset.documents)
 
     def safe_config(self, cfg: PipelineConfig) -> PipelineConfig:
         if cfg.store.path:
@@ -210,8 +214,14 @@ async def bounded_body(request: Request, limit: int) -> bytes:
     return bytes(data)
 
 
-def create_app(state_path: str | Path | None = None, docs_root: Path | None = None) -> FastAPI:
-    state = Workspace(Path(state_path) if state_path else None)
+def create_app(
+    state_path: str | Path | None = None,
+    docs_root: Path | None = None,
+    *,
+    public_demo: bool = False,
+    allowed_hosts: list[str] | None = None,
+) -> FastAPI:
+    state = Workspace(Path(state_path) if state_path else None, public_demo=public_demo)
     lessons = docs_root or Path(os.getenv("RAGFORGE_LEARN_DIR", str(LEARN)))
     app = FastAPI(
         title="RAGForge",
@@ -220,13 +230,23 @@ def create_app(state_path: str | Path | None = None, docs_root: Path | None = No
         openapi_url="/api/openapi.json",
         redoc_url=None,
     )
-    hosts = [
-        host.strip()
-        for host in os.getenv(
-            "RAGFORGE_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1],testserver,backend"
-        ).split(",")
-    ]
+    hosts = (
+        allowed_hosts
+        if allowed_hosts is not None
+        else [
+            host.strip()
+            for host in os.getenv(
+                "RAGFORGE_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1],testserver,backend"
+            ).split(",")
+        ]
+    )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
+
+    def editable_workspace() -> None:
+        if public_demo:
+            raise HTTPException(403, "The public Atlas demo is read-only")
+
+    editable = [Depends(local_intent), Depends(editable_workspace)]
 
     @app.middleware("http")
     async def limits(request: Request, call_next):
@@ -287,14 +307,15 @@ def create_app(state_path: str | Path | None = None, docs_root: Path | None = No
                 ],
                 "chunks": len(pipe.chunks),
                 "config": pipe.config,
+                "public_demo": public_demo,
                 "demo": any(doc.metadata.get("demo") is True for doc in pipe.documents),
             }
 
-    @app.post("/api/demo", dependencies=[Depends(local_intent)])
+    @app.post("/api/demo", dependencies=editable)
     def demo():
         return state.mutate(lambda pipe: pipe.ingest_documents(state.dataset.documents))
 
-    @app.post("/api/documents", dependencies=[Depends(local_intent)])
+    @app.post("/api/documents", dependencies=editable)
     async def upload(
         request: Request,
         name: str = Query(min_length=1, max_length=180),
@@ -313,7 +334,7 @@ def create_app(state_path: str | Path | None = None, docs_root: Path | None = No
 
         return await run_in_threadpool(ingest)
 
-    @app.post("/api/url", dependencies=[Depends(local_intent)])
+    @app.post("/api/url", dependencies=editable)
     def url(data: URLInput):
         started = perf_counter()
         with state.lock:
@@ -321,13 +342,13 @@ def create_app(state_path: str | Path | None = None, docs_root: Path | None = No
         documents = FileLoader(config).load_url(data.url)
         return state.ingest_parsed(documents, config, started=started)
 
-    @app.delete("/api/documents/{document_id}", dependencies=[Depends(local_intent)])
+    @app.delete("/api/documents/{document_id}", dependencies=editable)
     def delete(document_id: str):
         if not state.mutate(lambda pipe: pipe.delete_document(document_id)):
             raise HTTPException(404, "Document not found")
         return {"deleted": document_id}
 
-    @app.put("/api/config", dependencies=[Depends(local_intent)])
+    @app.put("/api/config", dependencies=editable)
     def configure(cfg: PipelineConfig):
         return state.configure(cfg)
 
@@ -383,6 +404,18 @@ def create_app(state_path: str | Path | None = None, docs_root: Path | None = No
     def compare(data: Compare):
         if any(not question.strip() or len(question) > 2000 for question in data.questions):
             raise ValueError("comparison questions must contain 1 to 2000 characters")
+        if public_demo and any(
+            config
+            != state.default.model_copy(
+                update={
+                    "retrieval": state.default.retrieval.model_copy(
+                        update={"method": config.retrieval.method}
+                    )
+                }
+            )
+            for config in data.configs
+        ):
+            raise ValueError("Public comparisons can change only the retrieval method")
         with state.lock:
             documents = state.pipeline.documents if data.questions else state.dataset.documents
             if not documents:

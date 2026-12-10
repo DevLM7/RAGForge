@@ -28,7 +28,7 @@ export function Documents({ workspace, busy, run, refresh, loadDemo }: {
     }, 'Upload processed. Duplicate content is skipped.')
   }
   return <>
-    <div className="two-grid">
+    {!workspace.public_demo && <div className="two-grid">
       <form className="panel grid gap-4" onSubmit={submit}>
         <div><h2>Upload documents</h2><p>TXT, Markdown, PDF, CSV, JSON, DOCX, and HTML. Up to {number(workspace.config.loader.max_bytes / 1048576)} MiB per file.</p></div>
         <label className="field">Files<input key={inputKey} type="file" multiple accept=".txt,.md,.markdown,.pdf,.csv,.json,.docx,.html,.htm" onChange={event => setFiles(Array.from(event.target.files ?? []))} /></label>
@@ -42,13 +42,13 @@ export function Documents({ workspace, busy, run, refresh, loadDemo }: {
           <label className="field">Public HTTPS page<input type="url" value={url} onChange={e => setUrl(e.target.value)} required /></label><div><button className="button" disabled={busy}>Index page</button></div>
         </form>}
       </div>
-    </div>
+    </div>}
     <section className="panel"><div className="section-head"><div><h2>Indexed documents</h2><p>{workspace.documents.length} sources · {workspace.chunks} chunks</p></div></div>
-      {workspace.documents.length ? <div className="table-scroll"><table><thead><tr><th>Source</th><th>Page</th><th>Topic</th><th>Chunks</th><th>Characters</th><th><span className="sr-only">Actions</span></th></tr></thead>
+      {workspace.documents.length ? <div className="table-scroll"><table><thead><tr><th>Source</th><th>Page</th><th>Topic</th><th>Chunks</th><th>Characters</th>{!workspace.public_demo && <th><span className="sr-only">Actions</span></th>}</tr></thead>
         <tbody>{workspace.documents.map(doc => <tr key={doc.id}>
           <td>{doc.source}</td><td>{doc.page ?? '—'}</td><td>{String(doc.metadata.topic ?? '—')}</td><td>{doc.chunks}</td><td>{doc.characters}</td>
-          <td><button className="icon-button danger" aria-label={'Delete ' + doc.source + (doc.page ? ' page ' + doc.page : '')} disabled={busy}
-            onClick={() => { if (window.confirm('Delete ' + doc.source + ' from the index?')) void run(async () => { await api('/documents/' + doc.id, undefined, 'DELETE'); await refresh() }, 'Document deleted.') }}><Trash2 size={17}/></button></td>
+          {!workspace.public_demo && <td><button className="icon-button danger" aria-label={'Delete ' + doc.source + (doc.page ? ' page ' + doc.page : '')} disabled={busy}
+            onClick={() => { if (window.confirm('Delete ' + doc.source + ' from the index?')) void run(async () => { await api('/documents/' + doc.id, undefined, 'DELETE'); await refresh() }, 'Document deleted.') }}><Trash2 size={17}/></button></td>}
         </tr>)}</tbody>
       </table></div> : <p className="empty">No documents indexed.</p>}
     </section>
@@ -232,14 +232,22 @@ function EvaluationPanel({ evaluation }: { evaluation: Evaluation }) {
   </section>
 }
 
-export function CompareLab({ active, run, busy }: { active: Config; run: Run; busy: boolean }) {
+export function CompareLab({ active, run, busy, publicDemo }: {
+  active: Config; run: Run; busy: boolean; publicDemo?: boolean
+}) {
   const [configs, setConfigs] = useState<Config[]>([active, {...active, retrieval:{...active.retrieval, method:active.retrieval.method === 'bm25' ? 'dense' : 'bm25'}}])
   const [questions, setQuestions] = useState('')
   const [results, setResults] = useState<Comparison[]>()
+  function updateConfig(index: number, next: Config) {
+    setConfigs(configs.map((item, i) => i === index ? next : item))
+  }
   return <>
     <form className="panel grid gap-4" onSubmit={e => {e.preventDefault(); void run(async () => setResults(await api('/compare', {configs, questions:questions.split('\n').map(s => s.trim()).filter(Boolean)})))}}>
       <div className="section-head"><div><h2>Comparison configurations</h2><p>Leave questions empty to use the judged Atlas benchmark. Custom questions use your workspace documents.</p></div></div>
-      {configs.map((cfg, i) => <details className="result" key={i}><summary>Pipeline {i+1} · {cfg.retrieval.method} · {cfg.chunking.strategy} · {cfg.embedding.provider}</summary><ConfigEditor config={cfg} onChange={next => setConfigs(configs.map((item, j) => j === i ? next : item))}/></details>)}
+      {configs.map((cfg, i) => publicDemo
+        ? <Select key={i} label={'Pipeline ' + (i + 1) + ' retrieval method'} value={cfg.retrieval.method}
+            options={['dense', 'bm25', 'hybrid']} change={method => updateConfig(i, {...cfg, retrieval: {...cfg.retrieval, method: method as Config['retrieval']['method']}})} />
+        : <details className="result" key={i}><summary>Pipeline {i+1} · {cfg.retrieval.method} · {cfg.chunking.strategy} · {cfg.embedding.provider}</summary><ConfigEditor config={cfg} onChange={next => updateConfig(i, next)}/></details>)}
       <label className="field">Custom questions<textarea rows={3} maxLength={12000} value={questions} onChange={e => setQuestions(e.target.value)} placeholder="Optional, one question per line" /></label>
       <div className="actions"><button className="button primary" disabled={busy}><Play size={16}/> Compare pipelines</button><button type="button" className="button" disabled={configs.length >= 4} onClick={() => setConfigs([...configs, active])}>Add pipeline</button>
       <button type="button" className="button" disabled={configs.length <= 2} onClick={() => setConfigs(configs.slice(0, -1))}>Remove last</button></div>

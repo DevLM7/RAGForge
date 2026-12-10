@@ -9,7 +9,7 @@ export interface Config {
   generation: { provider: 'mock' | 'ollama' | 'openai' | 'gemini' | 'anthropic' | 'compatible'; model: string; temperature: number; max_tokens: number; context_tokens: number; timeout: number; retries: number; history_turns: number; prompt_style: 'concise' | 'detailed' }
 }
 export interface DocumentRow { id: string; source: string; page: number | null; characters: number; metadata: Metadata; chunks: number }
-export interface Workspace { documents: DocumentRow[]; chunks: number; config: Config; demo: boolean }
+export interface Workspace { documents: DocumentRow[]; chunks: number; config: Config; demo: boolean; public_demo?: boolean }
 export interface Chunk { id: string; source: string; page: number | null; text: string; start: number; end: number; metadata: Metadata }
 export interface Retrieved { chunk: Chunk; score: number; scores: Record<string, number>; rank: number }
 export interface Citation { label: string; source: string; page: number | null; excerpt: string; chunk_id: string }
