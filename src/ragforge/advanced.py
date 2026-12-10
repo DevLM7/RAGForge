@@ -12,7 +12,7 @@ from typing import Protocol
 import numpy as np
 
 from .embeddings import tokens
-from .interfaces import Retriever
+from .interfaces import Matrix, Retriever
 from .models import Metadata, Retrieved
 from .retrieval import reciprocal_rank_fusion, similarity
 
@@ -125,7 +125,7 @@ class ImageTextIndex:
             encoder = SentenceTransformer(model, trust_remote_code=False)
         self.encoder = encoder
         self.paths: list[Path] = []
-        self.vectors = np.empty((0, 0), dtype=np.float32)
+        self.vectors: Matrix = np.empty((0, 0), dtype=np.float32)
 
     def ingest(self, paths: Sequence[Path]) -> None:
         from PIL import Image
