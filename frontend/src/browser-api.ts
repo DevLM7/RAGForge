@@ -40,7 +40,7 @@ export function browserRequest(path: string, init: RequestInit): Promise<Respons
   return new Promise((resolve, reject) => {
     pending.set(id, {resolve, reject})
     engine.postMessage({
-      id, path, method: init.method ?? 'GET', body: init.body ?? null,
+      id, path, method: init.method ?? 'GET', body: init.body ?? '',
       headers: Object.fromEntries(new Headers(init.headers).entries()),
     })
   })
