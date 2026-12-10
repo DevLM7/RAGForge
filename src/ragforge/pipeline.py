@@ -1,0 +1,366 @@
+"""Composable RAG pipeline with one-writer, portable snapshots."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Iterator, Sequence
+from pathlib import Path
+from threading import RLock
+from time import perf_counter
+
+import numpy as np
+
+from .chunking import TextChunker, clean, identity
+from .config import PipelineConfig, atomic_text
+from .embeddings import make_embedder
+from .generation import INSUFFICIENT, EvidencePrompt, estimated_tokens, ground, make_generator
+from .ingestion import FORMATS, FileLoader
+from .interfaces import (
+    Chunker,
+    DocumentLoader,
+    Embedder,
+    Generator,
+    Matrix,
+    Preprocessor,
+    PromptBuilder,
+    Reranker,
+    Retriever,
+    StreamingGenerator,
+    VectorStore,
+)
+from .models import Chunk, Document, Generated, IngestReport, Metadata, Response, Retrieved, Turn
+from .retrieval import BM25, HybridRetriever, make_reranker
+from .stores import make_store
+
+MAX_CHUNKS = 12_000
+MAX_CORPUS_CHARS = 3_000_000
+MAX_VECTOR_VALUES = 6_000_000
+
+
+class RAGPipeline:
+    """Customize stages with constructor arguments or a validated configuration."""
+
+    def __init__(
+        self,
+        config: PipelineConfig | None = None,
+        *,
+        loader: DocumentLoader | None = None,
+        preprocessor: Preprocessor | None = None,
+        chunker: Chunker | None = None,
+        embedder: Embedder | None = None,
+        store: VectorStore | None = None,
+        retriever: Retriever | None = None,
+        reranker: Reranker | None = None,
+        prompt_builder: PromptBuilder | None = None,
+        generator: Generator | None = None,
+    ):
+        self.config = config or PipelineConfig()
+        cfg = self.config
+        self.loader = loader or FileLoader(cfg.loader)
+        self.preprocessor = preprocessor or (clean if cfg.preprocessing == "clean" else identity)
+        self.embedder = embedder or make_embedder(cfg.embedding)
+        self.chunker = chunker or TextChunker(cfg.chunking, self.embedder)
+        self.store = store or make_store(cfg.store)
+        self.custom_retriever = retriever
+        self.reranker = reranker or make_reranker(cfg.retrieval)
+        self.prompt_builder = prompt_builder or EvidencePrompt(cfg.generation)
+        self.generator = generator or make_generator(cfg.generation)
+        self._lock = RLock()
+        self._path = Path(cfg.store.path) if cfg.store.path else None
+        self._documents: dict[str, Document] = {}
+        self._chunks: list[Chunk] = []
+        self._vectors: Matrix = np.empty((0, 0), dtype=np.float32)
+        self._sparse = BM25([])
+        if self._path and self._path.exists():
+            self._restore(self._path)
+
+    @classmethod
+    def from_config(cls, config: str | Path | PipelineConfig) -> RAGPipeline:
+        if isinstance(config, PipelineConfig):
+            return cls(config)
+        path = Path(config)
+        cfg = PipelineConfig.load(path)
+        if cfg.store.path and not Path(cfg.store.path).is_absolute():
+            cfg = cfg.model_copy(
+                update={
+                    "store": cfg.store.model_copy(
+                        update={"path": str(path.resolve().parent / cfg.store.path)}
+                    )
+                }
+            )
+        return cls(cfg)
+
+    @property
+    def documents(self) -> list[Document]:
+        with self._lock:
+            return list(self._documents.values())
+
+    @property
+    def chunks(self) -> list[Chunk]:
+        with self._lock:
+            return list(self._chunks)
+
+    def _signature(self) -> dict[str, object]:
+        return {
+            "embedder": self.embedder.identity,
+            "chunking": self.config.chunking.model_dump(),
+            "preprocessing": self.config.preprocessing,
+        }
+
+    def _restore(self, path: Path) -> None:
+        with path.open(encoding="utf-8") as stream:
+            snapshot = json.load(stream)
+        if snapshot.get("version") != 1 or snapshot.get("signature") != self._signature():
+            raise ValueError("index configuration differs; choose a new index path and re-ingest")
+        documents = [Document.model_validate(row) for row in snapshot["documents"]]
+        chunks = [Chunk.model_validate(row) for row in snapshot["chunks"]]
+        vectors = (
+            np.asarray(snapshot["vectors"], dtype=np.float32)
+            if chunks
+            else np.empty((0, 0), dtype=np.float32)
+        )
+        self._install({doc.id: doc for doc in documents}, chunks, vectors, persist=False)
+
+    def _install(
+        self,
+        documents: dict[str, Document],
+        chunks: list[Chunk],
+        vectors: Matrix,
+        *,
+        persist: bool = True,
+    ) -> None:
+        sparse = BM25(chunks)
+        self.store.replace(chunks, vectors)
+        try:
+            if persist and self._path:
+                content = {
+                    "version": 1,
+                    "signature": self._signature(),
+                    "documents": [doc.model_dump() for doc in documents.values()],
+                    "chunks": [chunk.model_dump() for chunk in chunks],
+                    "vectors": vectors.tolist(),
+                }
+                atomic_text(self._path, json.dumps(content, ensure_ascii=False, allow_nan=False))
+        except (OSError, ValueError):
+            self.store.replace(self._chunks, self._vectors)
+            raise
+        self._documents, self._chunks, self._vectors = documents, chunks, vectors
+        self._sparse = sparse
+
+    def _files(self, root: Path) -> Iterator[Path]:
+        for path in root.iterdir():
+            if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+                continue
+            if path.is_dir():
+                yield from self._files(path)
+            elif path.is_file() and path.suffix.lower() in FORMATS:
+                yield path
+
+    def ingest(self, source: str | Path) -> IngestReport:
+        started = perf_counter()
+        path = Path(source)
+        warnings = []
+        if not str(source).lower().startswith(("https://", "http://")) and path.is_dir():
+            if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+                raise ValueError("directory must not be a link")
+            documents: list[Document] = []
+            for index, file in enumerate(self._files(path)):
+                if index >= self.config.loader.max_files:
+                    warnings.append("directory file limit reached")
+                    break
+                try:
+                    documents.extend(self.loader.load(str(file)))
+                    if sum(len(doc.text) for doc in documents) > MAX_CORPUS_CHARS:
+                        raise ValueError("directory exceeds the corpus text limit")
+                except ValueError as error:
+                    warnings.append(f"{file.name}: {error}")
+                    if sum(len(doc.text) for doc in documents) > MAX_CORPUS_CHARS:
+                        break
+            if not documents and not warnings:
+                warnings.append("no supported files in the directory")
+        else:
+            documents = list(self.loader.load(str(source)))
+        report = self.ingest_documents(documents)
+        return report.model_copy(
+            update={"warnings": warnings, "indexing_ms": (perf_counter() - started) * 1000}
+        )
+
+    def ingest_documents(
+        self, documents: Iterable[Document], *, replace_sources: bool = True
+    ) -> IngestReport:
+        started = perf_counter()
+        incoming = [self.preprocessor(document) for document in documents]
+        with self._lock:
+            next_docs = dict(self._documents)
+            if replace_sources:
+                sources = {doc.source for doc in incoming}
+                incoming_ids = {doc.id for doc in incoming}
+                next_docs = {
+                    key: doc
+                    for key, doc in next_docs.items()
+                    if doc.source not in sources or key in incoming_ids
+                }
+            fingerprints = {doc.fingerprint: doc.id for doc in next_docs.values()}
+            added = skipped = 0
+            for doc in incoming:
+                key, fingerprint = doc.id, doc.fingerprint
+                old = next_docs.get(key)
+                if not doc.text.strip() or doc == old or fingerprints.get(fingerprint, key) != key:
+                    skipped += 1
+                    if old is not None and doc != old and replace_sources:
+                        del next_docs[key]
+                        fingerprints.pop(old.fingerprint, None)
+                    continue
+                if old:
+                    fingerprints.pop(old.fingerprint, None)
+                next_docs[key] = doc
+                fingerprints[fingerprint] = key
+                added += 1
+            if sum(len(doc.text) for doc in next_docs.values()) > MAX_CORPUS_CHARS:
+                raise ValueError("index corpus text limit reached")
+            if next_docs != self._documents:
+                self._rebuild(next_docs)
+            return IngestReport(
+                added=added,
+                skipped=skipped,
+                documents=len(self._documents),
+                chunks=len(self._chunks),
+                indexing_ms=(perf_counter() - started) * 1000,
+            )
+
+    def _rebuild(self, documents: dict[str, Document]) -> None:
+        old_vectors = {
+            chunk.id: vec for chunk, vec in zip(self._chunks, self._vectors, strict=True)
+        }
+        old_chunks: dict[str, list[Chunk]] = {}
+        for chunk in self._chunks:
+            old_chunks.setdefault(chunk.document_id, []).append(chunk)
+        chunks: list[Chunk] = []
+        for key, document in documents.items():
+            chunks.extend(
+                old_chunks.get(key, [])
+                if document == self._documents.get(key)
+                else self.chunker.split(document)
+            )
+            if len(chunks) > MAX_CHUNKS:
+                raise ValueError("index chunk limit reached; increase chunk size")
+        missing = [chunk for chunk in chunks if chunk.id not in old_vectors]
+        if missing:
+            first = self.embedder.encode([missing[0].text])
+            if first.ndim != 2 or first.shape[0] != 1 or not first.shape[1]:
+                raise ValueError("invalid embedding dimensions")
+            if first.shape[1] * len(chunks) > MAX_VECTOR_VALUES:
+                raise ValueError("index vector budget exceeded; reduce dimensions or chunk count")
+            old_vectors[missing[0].id] = first[0]
+            for start in range(1, len(missing), self.config.embedding.batch_size):
+                group = missing[start : start + self.config.embedding.batch_size]
+                vectors = self.embedder.encode([chunk.text for chunk in group])
+                if vectors.shape != (len(group), first.shape[1]):
+                    raise ValueError("embedding provider returned inconsistent dimensions")
+                old_vectors.update(
+                    (chunk.id, vec) for chunk, vec in zip(group, vectors, strict=True)
+                )
+        vectors = (
+            np.stack([old_vectors[chunk.id] for chunk in chunks]).astype(np.float32)
+            if chunks
+            else np.empty((0, 0), dtype=np.float32)
+        )
+        self._install(documents, chunks, vectors)
+
+    def delete_document(self, document_id: str) -> bool:
+        with self._lock:
+            if document_id not in self._documents:
+                return False
+            updated = dict(self._documents)
+            del updated[document_id]
+            self._rebuild(updated)
+            return True
+
+    def delete_source(self, source: str) -> int:
+        with self._lock:
+            remaining = {key: doc for key, doc in self._documents.items() if doc.source != source}
+            count = len(self._documents) - len(remaining)
+            if count:
+                self._rebuild(remaining)
+            return count
+
+    def retrieve(self, query: str, *, metadata: Metadata | None = None) -> list[Retrieved]:
+        if not query.strip() or len(query) > 8000:
+            raise ValueError("retrieval query must contain 1 to 8000 characters")
+        with self._lock:
+            cfg = self.config.retrieval
+            retriever = self.custom_retriever or HybridRetriever(
+                self.store, self.embedder, self._sparse, cfg
+            )
+            results = retriever.retrieve(
+                query, cfg.candidates if self.reranker else cfg.top_k, metadata
+            )
+            if self.reranker:
+                results = self.reranker.rank(query, results)
+            return results[: cfg.top_k]
+
+    def _prepare(
+        self, question: str, metadata: Metadata | None, history: Sequence[Turn]
+    ) -> tuple[list[Retrieved], str, str, list, float]:
+        question = question.strip()
+        if not question or len(question) > 2000:
+            raise ValueError("question must contain 1 to 2000 characters")
+        start = perf_counter()
+        # Include at most one preceding question for short follow-ups. Answers stay out of search.
+        search = question
+        if history and self.config.generation.history_turns and len(question.split()) <= 6:
+            search = f"{history[-1].question} {question}"
+        results = self.retrieve(search, metadata=metadata)
+        elapsed = (perf_counter() - start) * 1000
+        system, prompt, sources = self.prompt_builder.build(question, results, history)
+        return results, system, prompt, sources, elapsed
+
+    def query(
+        self, question: str, *, metadata: Metadata | None = None, history: Sequence[Turn] = ()
+    ) -> Response:
+        return self._query(question, metadata, history)
+
+    def _query(
+        self,
+        question: str,
+        metadata: Metadata | None,
+        history: Sequence[Turn],
+        streamer: StreamingGenerator | None = None,
+    ) -> Response:
+        started = perf_counter()
+        results, system, prompt, offered, retrieval_ms = self._prepare(question, metadata, history)
+        generation_start = perf_counter()
+        generated = Generated(text=INSUFFICIENT)
+        if offered:
+            generated = (
+                Generated(text="".join(streamer.stream(system, prompt, offered)))
+                if streamer
+                else self.generator.generate(system, prompt, offered)
+            )
+        generation_ms = (perf_counter() - generation_start) * 1000 if offered else 0
+        answer, sources, insufficient = ground(generated.text, offered)
+        return Response(
+            answer=answer,
+            sources=sources,
+            retrieved=results,
+            provider=self.generator.name,
+            insufficient=insufficient,
+            retrieval_ms=retrieval_ms,
+            generation_ms=generation_ms,
+            total_ms=(perf_counter() - started) * 1000,
+            estimated_input_tokens=estimated_tokens(system) + estimated_tokens(prompt) + 16,
+            usage=generated.usage,
+        )
+
+    def query_stream(
+        self, question: str, *, metadata: Metadata | None = None, history: Sequence[Turn] = ()
+    ) -> Iterator[Response]:
+        # Buffer raw provider deltas until citation validation can cover the entire answer.
+        from typing import cast
+
+        streamer = (
+            cast(StreamingGenerator, self.generator)
+            if callable(getattr(self.generator, "stream", None))
+            else None
+        )
+        yield self._query(question, metadata, history, streamer)

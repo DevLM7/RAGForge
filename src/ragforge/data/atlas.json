@@ -1,0 +1,21 @@
+{
+  "documents": [
+    {"source":"atlas/orchard.md","metadata":{"topic":"agriculture","demo":true},"text":"The Orchard Station irrigates its pear trees using a soil moisture sensor. The controller starts drip irrigation below 22 percent volumetric water content. It checks the sensor every 15 minutes and suspends irrigation during heavy rain."},
+    {"source":"atlas/library.md","metadata":{"topic":"community","demo":true},"text":"The Tidewater Library lends repair tools at its service desk. Patrons may borrow one tool kit for seven days with a library card. The library runs a bicycle repair workshop on the second Saturday of each month."},
+    {"source":"atlas/microgrid.md","metadata":{"topic":"energy","demo":true},"text":"The Harbor microgrid stores solar energy in a 120 kilowatt-hour lithium iron phosphate battery. It reserves 30 percent charge for emergency lighting. When the utility grid fails, the microgrid disconnects before serving critical loads."},
+    {"source":"atlas/weather.md","metadata":{"topic":"science","demo":true},"text":"The Ridge observatory measures rainfall with a tipping bucket rain gauge. Each tip represents 0.2 millimeters of rain. The station transmits measurements every 15 minutes to the regional monitoring office."},
+    {"source":"atlas/transit.md","metadata":{"topic":"community","demo":true},"text":"The Juniper ferry connects North Pier with Maple Quay. Its first weekday departure leaves North Pier at 6:40 a.m. Passengers may bring a bicycle at no extra charge if space is available."},
+    {"source":"atlas/wetland.md","metadata":{"topic":"science","demo":true},"text":"The Willow Wetland uses native sedges to slow stormwater runoff. A raised boardwalk keeps visitors away from nesting areas. Rangers close the eastern boardwalk from March through May to protect nesting birds."}
+  ],
+  "cases": [
+    {"question":"What soil moisture threshold starts drip irrigation at Orchard Station?","answer":"22 percent volumetric water content","relevance":{"atlas/orchard.md":2}},
+    {"question":"How long can a Tidewater Library patron borrow a repair tool kit?","answer":"seven days","relevance":{"atlas/library.md":2}},
+    {"question":"What is the Harbor microgrid battery capacity?","answer":"120 kilowatt-hour","relevance":{"atlas/microgrid.md":2}},
+    {"question":"How much rainfall does one tip of the Ridge gauge represent?","answer":"0.2 millimeters","relevance":{"atlas/weather.md":2}},
+    {"question":"Where does the first weekday Juniper ferry depart?","answer":"North Pier","relevance":{"atlas/transit.md":2}},
+    {"question":"When does the Willow Wetland close its eastern boardwalk?","answer":"March through May","relevance":{"atlas/wetland.md":2}},
+    {"question":"Which sites record or transmit measurements every 15 minutes?","answer":"Orchard Station and the Ridge observatory","relevance":{"atlas/orchard.md":2,"atlas/weather.md":2}},
+    {"question":"What percentage charge is reserved for emergency lighting?","answer":"30 percent","relevance":{"atlas/microgrid.md":2}}
+  ]
+}
+

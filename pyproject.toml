@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ragforge-toolkit"
+version = "0.1.0"
+description = "An educational retrieval-augmented generation toolkit and playground"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+dependencies = ["numpy>=1.26,<3", "PyYAML>=6.0.1,<7", "pydantic>=2.8,<3", "httpx>=0.27,<1", "typing-extensions>=4.10,<5"]
+
+[project.optional-dependencies]
+parsers = ["pypdf>=6,<7", "python-docx>=1.1,<2"]
+api = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
+ml = ["sentence-transformers>=3,<6"]
+faiss = ["faiss-cpu>=1.8,<2"]
+chroma = ["chromadb>=1,<2"]
+qdrant = ["qdrant-client>=1.12,<2"]
+ocr = ["pypdfium2>=4,<6", "pytesseract>=0.3.13,<1"]
+multimodal = ["sentence-transformers>=3,<6", "Pillow>=10,<13"]
+docs = ["mkdocs-material>=9.5,<10"]
+notebooks = ["nbclient>=0.10,<1", "ipykernel>=6,<8"]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1", "mypy>=1.15,<3", "types-PyYAML>=6,<7", "build>=1,<2", "twine>=6,<7"]
+
+[project.scripts]
+ragforge = "ragforge.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ragforge = ["data/*.json", "data/*.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["*.ipynb"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = true
+

@@ -1,0 +1,17 @@
+# Paths are relative to this file when loaded by RAGPipeline.from_config.
+chunking:
+  strategy: recursive
+  size: 350
+  overlap: 45
+embedding:
+  provider: hash
+  dimensions: 384
+store:
+  backend: numpy
+  metric: cosine
+retrieval:
+  method: hybrid
+  top_k: 4
+generation:
+  provider: mock
+
