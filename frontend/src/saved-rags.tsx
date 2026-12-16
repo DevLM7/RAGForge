@@ -5,6 +5,9 @@ import {
   createRag, deleteChat, deleteRag, listChats, listRags, saveTurn, type Chat, type Rag,
 } from './browser-storage'
 import { AnswerPanel, Rankings, type Run } from './pages'
+import { newerBrowserBuild } from './browser-version'
+
+const questionDraftKey = 'ragforge-update-question'
 
 export function RagLibrary({ open, onDelete, busy, run }: {
   open: (rag: Rag, destination: 'documents' | 'query') => void
@@ -59,13 +62,23 @@ export function SavedChats({ rag, hasDocuments, busy, run }: {
   const [chats, setChats] = useState<Chat[]>()
   const [selected, setSelected] = useState<string>()
   const [question, setQuestion] = useState('')
+  const [checkingBuild, setCheckingBuild] = useState(false)
+  const working = busy || checkingBuild
   const chat = chats?.find(item => item.id === selected)
 
   useEffect(() => {
     let mounted = true
     void run(async () => {
       const saved = await listChats(rag.id)
-      if (mounted) { setChats(saved); setSelected(saved[0]?.id) }
+      if (!mounted) return
+      setChats(saved)
+      const pending = sessionStorage.getItem(questionDraftKey)
+      const draft = pending ? JSON.parse(pending) as {ragId: string; chatId?: string; question: string} : undefined
+      if (draft?.ragId === rag.id) {
+        setSelected(saved.find(item => item.id === draft.chatId)?.id)
+        setQuestion(draft.question)
+        sessionStorage.removeItem(questionDraftKey)
+      } else setSelected(saved[0]?.id)
     })
     return () => { mounted = false }
   }, [rag.id])
@@ -75,10 +88,25 @@ export function SavedChats({ rag, hasDocuments, busy, run }: {
     setQuestion('')
   }
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault()
     const text = question.trim()
-    if (!text || !hasDocuments || !chats) return
+    if (!text || !hasDocuments || !chats || working) return
+    const target = new URL(location.href)
+    setCheckingBuild(true)
+    const update = await newerBrowserBuild()
+    setCheckingBuild(false)
+    if (location.href !== target.href) return
+    if (update) {
+      if (target.searchParams.get('build') === update) {
+        void run(async () => { throw new Error('A playground update is available. Reload this tab before sending the question.') })
+        return
+      }
+      sessionStorage.setItem(questionDraftKey, JSON.stringify({ragId: rag.id, chatId: selected, question}))
+      target.searchParams.set('build', update)
+      location.replace(target)
+      return
+    }
     void run(async () => {
       const history = (chat?.turns ?? []).slice(-10).map(turn => ({
         question: turn.question, answer: turn.response.answer.slice(0, 8000),
@@ -93,7 +121,7 @@ export function SavedChats({ rag, hasDocuments, busy, run }: {
   return <div className="chat-layout">
     <section className="panel chat-history" aria-labelledby="saved-chats">
       <div className="section-head"><h2 id="saved-chats">Saved chats</h2>
-        <button className="button" disabled={busy || !chats} onClick={() => open()}><Plus size={16}/> New chat</button>
+        <button className="button" disabled={working || !chats} onClick={() => open()}><Plus size={16}/> New chat</button>
       </div>
       {chats?.length === 0 && <p>Your chats will appear here after your first question.</p>}
       {!chats && <button className="button" disabled={busy} onClick={() => void run(async () => setChats(await listChats(rag.id)))}>Load saved chats</button>}
@@ -101,9 +129,9 @@ export function SavedChats({ rag, hasDocuments, busy, run }: {
         {chats?.map(item => {
           const title = item.turns[0].question
           return <li key={item.id}>
-            <button className="saved-item" title={title} aria-pressed={item.id === selected} disabled={busy}
+            <button className="saved-item" title={title} aria-pressed={item.id === selected} disabled={working}
               onClick={() => open(item.id)}><MessageSquareText size={16}/><span>{title}</span></button>
-            <button className="icon-button danger" aria-label={'Delete chat: ' + title} disabled={busy} onClick={() => {
+            <button className="icon-button danger" aria-label={'Delete chat: ' + title} disabled={working} onClick={() => {
               if (window.confirm('Delete this saved chat?')) void run(async () => {
                 await deleteChat(item.id)
                 setChats(chats.filter(other => other.id !== item.id))
@@ -118,6 +146,7 @@ export function SavedChats({ rag, hasDocuments, busy, run }: {
       <div className="chat-turns">
         {chat?.turns.map((turn, index) => <article className="chat-turn" key={index}>
           <div className="chat-question"><small>You</small><p>{turn.question}</p></div>
+          {turn.response.provider === 'mock' && <p>Saved from the earlier demo answerer. Ask again to check the evidence.</p>}
           <AnswerPanel answer={turn.response}/>
           {turn.response.retrieved.length > 0 && <details className="result"><summary>Inspect retrieved chunks</summary><Rankings rows={turn.response.retrieved}/></details>}
         </article>)}
@@ -127,9 +156,9 @@ export function SavedChats({ rag, hasDocuments, busy, run }: {
           {hasDocuments ? <p>Find cited passages and figures from your documents.</p>
             : <p><a className="text-link" href="#documents">Upload documents</a> to start asking questions.</p>}
         </div>
-        <label className="field">Question<textarea required disabled={!hasDocuments || busy || !chats} rows={3} maxLength={2000}
+        <label className="field">Question<textarea required disabled={!hasDocuments || working || !chats} rows={3} maxLength={2000}
           value={question} onChange={e => setQuestion(e.target.value)} placeholder="Ask a question about your documents" /></label>
-        <div><button className="button primary" disabled={busy || !chats || !hasDocuments || !question.trim()}><Send size={16}/> Send question</button></div>
+        <div><button className="button primary" disabled={working || !chats || !hasDocuments || !question.trim()}><Send size={16}/> {checkingBuild ? 'Checking for updates…' : 'Send question'}</button></div>
       </form>
     </section>
   </div>

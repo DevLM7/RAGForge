@@ -6,7 +6,7 @@ GitHub Pages serves the React playground and the Python runtime. Visitors can cr
 
 Each RAG's parsed documents, configuration, and chats are saved in IndexedDB on the current browser and device. When a RAG reopens, it rebuilds the index from its saved documents and configuration. The hosted playground sends no documents or chats to a backend. Open **Atlas demo** in the main navigation to explore a read-only workspace with the Atlas corpus.
 
-The GitHub Pages workflow builds the browser variant on changes to `main` and publishes it with the bundled Python source. **Learning modules** loads the 18 lessons and their downloads as site assets, independently of the Python runtime.
+The GitHub Pages workflow builds the browser variant on changes to `main` and publishes it with the bundled Python source. Before sending a question, the browser checks for a newer release and preserves the draft if it reloads. **Learning modules** loads the 18 lessons and their downloads as site assets, independently of the Python runtime.
 
 ## Local Compose
 

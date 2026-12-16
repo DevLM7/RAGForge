@@ -9,6 +9,7 @@ from .models import Chunk, Document
 
 YEAR = r"(?:19|20)\d{2}"
 LOOKUP = re.compile(
+    r"(?!how many )"
     rf"(?:(?:what|how much) (?:was|were|is|are) )?"
     rf"(?:(?P<entity>[^?\n]{{1,80}}?)['’]s )?(?:the )?"
     rf"(?P<metric>[a-z][a-z0-9 /&()'-]{{0,79}}?) "

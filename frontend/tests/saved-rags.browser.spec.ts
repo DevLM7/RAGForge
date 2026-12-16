@@ -37,6 +37,37 @@ test('all lessons and downloads open without starting the Python runtime', async
   expect(runtimeRequests).toEqual([])
 })
 
+test('an updated build preserves the unsent question and rejects a revenue-only count', async ({page}) => {
+  await page.goto('./')
+  await createRag(page, 'Product report')
+  await page.getByLabel('Files', {exact: true}).setInputFiles({
+    name: 'report.txt', mimeType: 'text/plain',
+    buffer: Buffer.from('iPhone revenue was $254,098 million in 2026.\nThere were no changes to internal controls during 2026.'),
+  })
+  await page.getByRole('button', {name: 'Upload and index'}).click()
+  await expect(page.getByText('report.txt', {exact: true})).toBeVisible()
+  await page.getByRole('link', {name: 'Open chat'}).click()
+  await ask(page, 'What was iPhone revenue?', '[S1] report.txt')
+
+  const release = 'b'.repeat(40)
+  await page.route(/\/version\.txt\?check=\d+$/, route => route.fulfill({body: release}), {times: 1})
+  const question = page.getByLabel('Question', {exact: true})
+  const unitCount = 'How many iPhones were sold in 2026?'
+  await question.fill(unitCount)
+  const reloaded = page.waitForEvent('domcontentloaded')
+  await page.getByRole('button', {name: 'Send question'}).click()
+  await reloaded
+  await expect(page).toHaveURL(new RegExp(`[?&]build=${release}#query$`))
+  await expect(question).toHaveValue(unitCount)
+  await expect(page.locator('p.answer')).toHaveCount(1)
+
+  await page.getByRole('button', {name: 'Send question'}).click()
+  await expect(page.getByRole('status')).toHaveText('Chat saved.')
+  await expect(page.locator('p.answer')).toHaveCount(2)
+  await expect(page.locator('p.answer').last()).toHaveText("I don't have enough evidence in the indexed documents to answer.")
+  await expect(page.locator('.chat-turn').last().getByText('[S1] report.txt', {exact: true})).toHaveCount(0)
+})
+
 test('personal RAGs and their chats survive reload without sharing documents', async ({page, browser}) => {
   await page.goto('./')
   await createRag(page, 'Orchard notes')
