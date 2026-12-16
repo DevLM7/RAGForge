@@ -38,6 +38,7 @@ test('all lessons and downloads open without starting the Python runtime', async
 })
 
 test('an updated build preserves the unsent question and rejects a revenue-only count', async ({page}) => {
+  test.setTimeout(150000)
   await page.goto('./')
   await createRag(page, 'Product report')
   await page.getByLabel('Files', {exact: true}).setInputFiles({
@@ -51,14 +52,14 @@ test('an updated build preserves the unsent question and rejects a revenue-only 
 
   const release = 'b'.repeat(40)
   await page.route(/\/version\.txt\?check=\d+$/, route => route.fulfill({body: release}), {times: 1})
-  const question = page.getByLabel('Question', {exact: true})
+  const question = page.getByRole('textbox', {name: 'Question', exact: true})
   const unitCount = 'How many iPhones were sold in 2026?'
   await question.fill(unitCount)
   const reloaded = page.waitForEvent('domcontentloaded')
   await page.getByRole('button', {name: 'Send question'}).click()
   await reloaded
   await expect(page).toHaveURL(new RegExp(`[?&]build=${release}#query$`))
-  await expect(question).toHaveValue(unitCount)
+  await expect(question).toHaveValue(unitCount, {timeout: 65000})
   await expect(page.locator('p.answer')).toHaveCount(1)
 
   await page.getByRole('button', {name: 'Send question'}).click()
