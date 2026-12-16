@@ -2,7 +2,7 @@
 
 ## Public playground
 
-GitHub Pages serves the React playground and the Python runtime. Visitors can create named RAG workspaces, upload TXT, Markdown, PDF, CSV, JSON, DOCX, and HTML files, and ask questions with citations. The browser worker runs the pipeline with hash embeddings, a NumPy index, and extractive answers. PDFs need a text layer.
+GitHub Pages serves the React playground and the Python runtime. Visitors can create named RAG workspaces, upload TXT, Markdown, PDF, CSV, JSON, DOCX, and HTML files, and ask questions with citations. The browser worker runs the pipeline with hash embeddings, a NumPy index, and extractive answers. PDFs need a text layer. New browser workspaces allow up to 200 pages per PDF by default. Adjust the page limit in **Settings**.
 
 Each RAG's parsed documents, configuration, and chats are saved in IndexedDB on the current browser and device. When a RAG reopens, it rebuilds the index from its saved documents and configuration. The hosted playground sends no documents or chats to a backend. Open **Atlas demo** in the main navigation to explore a read-only workspace with the Atlas corpus.
 

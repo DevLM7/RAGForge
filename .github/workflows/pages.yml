@@ -35,7 +35,8 @@ jobs:
       - run: npm --prefix frontend run build -- --base "/${GITHUB_REPOSITORY#*/}/"
         env:
           VITE_RAGFORGE_BROWSER: '1'
-      - run: git archive --format=zip -o frontend/dist/ragforge-browser.zip HEAD src/ragforge
+          VITE_RAGFORGE_BUILD: ${{ github.sha }}
+      - run: git archive --format=zip -o "frontend/dist/ragforge-browser-${GITHUB_SHA}.zip" HEAD src/ragforge
       - run: python3 scripts/build_browser_runtime.py frontend/dist/runtime
       - run: npx playwright install --with-deps chromium
         working-directory: frontend

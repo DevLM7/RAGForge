@@ -10,7 +10,9 @@ async function start() {
   const { loadPyodide } = await import(/* @vite-ignore */ runtimeUrl + 'pyodide.mjs')
   const python = await loadPyodide({indexURL: runtimeUrl})
   await python.loadPackage(['numpy', 'pyyaml', 'fastapi', 'httpx'])
-  const archive = await fetch(new URL('../ragforge-browser.zip', self.location.href))
+  const build = import.meta.env.VITE_RAGFORGE_BUILD
+  const archiveName = build ? 'ragforge-browser-' + build + '.zip' : 'ragforge-browser.zip'
+  const archive = await fetch(new URL('../' + archiveName, self.location.href))
   if (!archive.ok) throw new Error('Could not load the RAGForge application archive')
   python.unpackArchive(await archive.arrayBuffer(), 'zip')
   await python.runPythonAsync(`

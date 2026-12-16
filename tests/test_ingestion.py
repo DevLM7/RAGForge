@@ -42,6 +42,23 @@ def test_docx_and_blank_pdf():
         loader.parse("blank.pdf", pdf.getvalue())
 
 
+def test_pdf_distinguishes_page_limit_and_encryption():
+    loader = FileLoader(LoaderConfig(max_pages=1))
+    writer = PdfWriter()
+    writer.add_blank_page(90, 90)
+    writer.add_blank_page(90, 90)
+    pdf = io.BytesIO()
+    writer.write(pdf)
+    with pytest.raises(ValueError, match=r"PDF has 2 pages\. .*page limit is 1\."):
+        loader.parse("long.pdf", pdf.getvalue())
+
+    writer.encrypt("test-password")
+    encrypted = io.BytesIO()
+    writer.write(encrypted)
+    with pytest.raises(ValueError, match="This PDF is encrypted"):
+        loader.parse("encrypted.pdf", encrypted.getvalue())
+
+
 def test_docx_limits_expanded_table_cells(monkeypatch):
     loader = FileLoader(LoaderConfig())
     word = WordDocument()

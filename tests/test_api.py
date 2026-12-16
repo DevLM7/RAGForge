@@ -150,7 +150,8 @@ def test_browser_workspace_uses_saved_documents_and_offline_providers(tmp_path, 
     workspace = client.get("/api/workspace").json()
     assert workspace["documents"] == []
     config = workspace["config"]
-    config["loader"].update(allow_urls=True, ocr=True)
+    assert config["loader"]["max_pages"] == 200
+    config["loader"].update(allow_urls=True, ocr=True, max_pages=150)
     config["retrieval"]["method"] = "bm25"
     response = client.put("/api/config", json=config)
     assert response.status_code == 200
@@ -167,7 +168,9 @@ def test_browser_workspace_uses_saved_documents_and_offline_providers(tmp_path, 
     reopened = TestClient(create_app(path, browser_workspace=True), headers=HEADERS)
     result = reopened.post("/api/query", json={"question": "When does Meadow Trail open?"})
     assert result.json()["sources"][0]["source"] == "trail.txt"
-    assert reopened.get("/api/workspace").json()["config"]["retrieval"]["method"] == "bm25"
+    restored = reopened.get("/api/workspace").json()["config"]
+    assert restored["loader"]["max_pages"] == 150
+    assert restored["retrieval"]["method"] == "bm25"
     remote = {**config, "embedding": {**config["embedding"], "provider": "openai"}}
     assert reopened.put("/api/config", json=remote).status_code == 400
     assert reopened.post("/api/compare", json={"configs": [config, remote]}).status_code == 400

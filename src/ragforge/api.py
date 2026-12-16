@@ -67,7 +67,9 @@ class Workspace:
         self.lock = RLock()
         self.dataset = load_dataset()
         self.default = PipelineConfig()
-        if not (public_demo or browser_workspace):
+        if browser_workspace:
+            self.default = PipelineConfig(loader=LoaderConfig(max_pages=200))
+        elif not public_demo:
             self.default = PipelineConfig.model_validate(
                 {
                     "loader": {

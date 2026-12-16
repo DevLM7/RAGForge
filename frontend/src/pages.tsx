@@ -38,7 +38,10 @@ export function Documents({ workspace, busy, run, refresh, loadDemo }: {
   return <>
     {!workspace.public_demo && <div className="two-grid">
       <form className="panel grid gap-4" onSubmit={submit}>
-        <div><h2>Upload documents</h2><p>TXT, Markdown, PDF, CSV, JSON, DOCX, and HTML. Up to {number(workspace.config.loader.max_bytes / 1048576)} MiB per file.</p></div>
+        <div><h2>Upload documents</h2>
+          <p>TXT, Markdown, PDF, CSV, JSON, DOCX, and HTML. Up to {number(workspace.config.loader.max_bytes / 1048576)} MiB per file and {workspace.config.loader.max_pages} pages per PDF.</p>
+          <a className="text-link" href="#settings">Edit upload limits <ArrowRight size={15}/></a>
+        </div>
         <label className="field">Files<input key={inputKey} type="file" multiple accept=".txt,.md,.markdown,.pdf,.csv,.json,.docx,.html,.htm" onChange={event => setFiles(Array.from(event.target.files ?? []))} /></label>
         <label className="field">Topic metadata<input value={topic} maxLength={80} placeholder="Optional" onChange={e => setTopic(e.target.value)} /></label>
         <div><button className="button primary" disabled={!files.length || busy}><FilePlus2 size={16}/> {browserBuild ? 'Upload and index' : 'Upload files'}</button></div>
@@ -101,6 +104,7 @@ export function ConfigEditor({ config, onChange }: { config: Config; onChange: (
   return <div className="configuration">
     <fieldset><legend>Loading & preprocessing</legend><div className="field-grid">
       <Numeric label="File limit (bytes)" value={config.loader.max_bytes} min={1024} max={33554432} change={max_bytes => stage('loader', {max_bytes})}/>
+      <Numeric label="PDF page limit" value={config.loader.max_pages} min={1} max={500} change={max_pages => stage('loader', {max_pages})}/>
       <Numeric label="Extracted characters" value={config.loader.max_chars} min={100} max={2000000} change={max_chars => stage('loader', {max_chars})}/>
       <Select label="Preprocessor" value={config.preprocessing} options={['clean', 'identity']} change={preprocessing => onChange({...config, preprocessing: preprocessing as Config['preprocessing']})}/>
       {!browserBuild && <label className="checkbox"><input type="checkbox" checked={config.loader.ocr} onChange={e => stage('loader', {ocr:e.target.checked})}/> Enable OCR if allowed by server</label>}

@@ -40,13 +40,15 @@ test('all lessons and downloads open without starting the Python runtime', async
 test('personal RAGs and their chats survive reload without sharing documents', async ({page, browser}) => {
   await page.goto('./')
   await createRag(page, 'Orchard notes')
+  await expect(page.getByText(/200 pages per PDF/)).toBeVisible()
   await page.getByLabel('Files', {exact: true}).setInputFiles({
     name: 'orchard.txt', mimeType: 'text/plain',
     buffer: Buffer.from('The orchard harvested 742 peaches in September. Café staff counted the boxes.'),
   })
   await page.getByRole('button', {name: 'Upload and index'}).click()
   await expect(page.getByText('orchard.txt', {exact: true})).toBeVisible()
-  await page.getByRole('link', {name: 'Pipeline builder'}).click()
+  await page.getByRole('link', {name: 'Edit upload limits'}).click()
+  await page.getByLabel('PDF page limit').fill('150')
   await page.getByLabel('Retrieval method').selectOption('bm25')
   await page.getByRole('button', {name: 'Apply configuration'}).click()
   await expect(page.getByRole('status')).toHaveText('Pipeline configuration applied.')
@@ -85,6 +87,7 @@ test('personal RAGs and their chats survive reload without sharing documents', a
   await expect(page.getByRole('heading', {name: 'Answer', exact: true})).toHaveCount(2)
   await page.getByRole('link', {name: 'Pipeline builder'}).click()
   await expect(page.getByLabel('Retrieval method')).toHaveValue('bm25')
+  await expect(page.getByLabel('PDF page limit')).toHaveValue('150')
 
   const visitor = await browser.newPage()
   try {

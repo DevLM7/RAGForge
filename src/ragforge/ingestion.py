@@ -301,8 +301,14 @@ class FileLoader:
         if not body.startswith(b"%PDF-"):
             raise ValueError("invalid PDF signature")
         reader = PdfReader(io.BytesIO(body))
-        if reader.is_encrypted or len(reader.pages) > self.config.max_pages:
-            raise ValueError("encrypted PDF or PDF page limit exceeded")
+        if reader.is_encrypted:
+            raise ValueError("This PDF is encrypted. Upload an unencrypted copy.")
+        page_count = len(reader.pages)
+        if page_count > self.config.max_pages:
+            raise ValueError(
+                f"PDF has {page_count} pages. This workspace's PDF page limit is "
+                f"{self.config.max_pages}."
+            )
         pages: list[tuple[int | None, str]] = []
         remaining = self.config.max_chars
         for index, page in enumerate(reader.pages, 1):
