@@ -14,6 +14,29 @@ async function ask(page: Page, question: string, citation: string) {
   await expect(page.getByRole('region', {name: 'Conversation'}).getByText(citation, {exact: true})).toBeVisible()
 }
 
+test('all lessons and downloads open without starting the Python runtime', async ({page}) => {
+  const runtimeRequests: string[] = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.includes('/runtime/')) runtimeRequests.push(request.url())
+  })
+  await page.goto('./')
+  await page.getByRole('link', {name: 'Learning modules'}).click()
+  const curriculum = page.locator('.lesson-list')
+  await expect(curriculum.getByRole('button')).toHaveCount(18)
+  await curriculum.getByRole('button', {name: '01 · Introduction to RAG'}).click()
+  await expect(page.getByRole('heading', {name: '01 · Introduction to RAG', exact: true})).toBeVisible()
+  await page.getByRole('button', {name: 'Solutions'}).click()
+  await expect(page.getByRole('heading', {name: '01 · Introduction to RAG exercise solution'})).toBeVisible()
+  for (const [label, filename] of [['Python', 'example.py'], ['Notebook', 'lesson.ipynb']]) {
+    const download = page.waitForEvent('download')
+    await page.getByRole('button', {name: label, exact: true}).click()
+    expect((await download).suggestedFilename()).toBe(filename)
+  }
+  await curriculum.getByRole('button', {name: '18 · Deployment, caching and monitoring'}).click()
+  await expect(page.getByRole('heading', {name: '18 · Deployment, caching and monitoring'})).toBeVisible()
+  expect(runtimeRequests).toEqual([])
+})
+
 test('personal RAGs and their chats survive reload without sharing documents', async ({page, browser}) => {
   await page.goto('./')
   await createRag(page, 'Orchard notes')
@@ -67,7 +90,11 @@ test('personal RAGs and their chats survive reload without sharing documents', a
   try {
     await visitor.goto('./')
     await expect(visitor.getByText('Your saved RAGs will appear here.')).toBeVisible()
-    await visitor.getByRole('button', {name: 'Open Atlas demo'}).click()
+    await visitor.getByRole('link', {name: 'Atlas demo', exact: true}).click()
+    await expect(visitor).toHaveURL(/#atlas$/)
+    await expect(visitor.getByRole('heading', {name: 'Atlas demo', exact: true})).toBeVisible()
+    await expect(visitor.getByText('atlas/microgrid.md', {exact: true})).toBeVisible()
+    await visitor.getByRole('link', {name: 'Open playground'}).click()
     await visitor.getByRole('button', {name: 'Use sample question'}).click()
     await visitor.getByRole('button', {name: 'Run query'}).click()
     await expect(visitor.getByText('[S1] atlas/microgrid.md', {exact: true})).toBeVisible()

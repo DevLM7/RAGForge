@@ -33,7 +33,6 @@ def activate_workspace(is_demo):
     global app
     app = create_app(
         state_path=None if is_demo else Path("/ragforge-workspace.json"),
-        docs_root=Path("docs/learn"),
         public_demo=is_demo,
         browser_workspace=not is_demo,
     )

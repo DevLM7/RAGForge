@@ -19,9 +19,10 @@ const nav = [
   ['compare', 'Pipeline comparison', GitCompareArrows], ['settings', 'Settings', Settings2],
   ['learn', 'Learning modules', BookOpen],
 ] as const
-type Route = (typeof nav)[number][0] | 'rags'
+type Route = (typeof nav)[number][0] | 'rags' | 'atlas'
 const descriptions: Record<Route, string> = {
   rags: 'Build a RAG from your own documents and come back to it whenever you need it.',
+  atlas: 'Ask the Atlas sample documents a question, inspect its sources, or compare retrieval methods.',
   overview: 'Build, inspect, and evaluate retrieval-augmented generation from one workspace.',
   documents: 'Manage the source material that feeds your retrieval index.',
   pipeline: 'Configure each stage of the pipeline and export a reproducible setup.',
@@ -37,11 +38,13 @@ const descriptions: Record<Route, string> = {
 
 function readRoute(): Route {
   const name = location.hash.slice(1)
+  if (browserBuild && name === 'atlas') return 'atlas'
   return nav.find(item => item[0] === name)?.[0] ?? (browserBuild ? 'rags' : 'overview')
 }
 
 function readRag(): Rag | undefined {
   if (browserBuild) {
+    if (readRoute() === 'atlas') return atlas
     const remembered = sessionStorage.getItem('ragforge-active')
     if (remembered) return JSON.parse(remembered)
   }
@@ -60,21 +63,31 @@ function App() {
   const [pending, setPending] = useState(0)
   const busy = pending > 0
   const [menu, setMenu] = useState(false)
+  const needsWorkspace = !browserBuild || (route !== 'rags' && route !== 'learn')
 
   useEffect(() => {
-    function hashChanged() { setRoute(readRoute()); setMenu(false); setNotice(''); setError('') }
+    function hashChanged() {
+      const next = readRoute()
+      if (next === 'atlas') selectRag(atlas)
+      setRoute(next); setMenu(false); setNotice(''); setError('')
+    }
     window.addEventListener('hashchange', hashChanged)
     return () => window.removeEventListener('hashchange', hashChanged)
-  }, [])
+  }, [rag])
   useEffect(() => { document.documentElement.dataset.theme = theme; localStorage.setItem('ragforge-theme', theme) }, [theme])
   useEffect(() => {
-    if (browserBuild && !rag) return
+    if (!browserBuild) return
+    if (rag) sessionStorage.setItem('ragforge-active', JSON.stringify(rag))
+    else sessionStorage.removeItem('ragforge-active')
+  }, [rag])
+  useEffect(() => {
+    if (!needsWorkspace || workspace || (browserBuild && !rag)) return
     let current = true
     void api<Workspace>('/workspace').then(next => {
       if (current) { setWorkspace(next); setDraft(next.config) }
     }).catch(e => { if (current) setError(String(e.message)) })
     return () => { current = false }
-  }, [client, rag])
+  }, [client, needsWorkspace, rag, workspace])
 
   async function refresh(resetDraft = false) {
     const next = await api<Workspace>('/workspace')
@@ -89,8 +102,6 @@ function App() {
   }
   function selectRag(next: Rag | undefined) {
     if (rag?.id === next?.id) return
-    if (next) sessionStorage.setItem('ragforge-active', JSON.stringify(next))
-    else sessionStorage.removeItem('ragforge-active')
     setWorkspace(undefined)
     setDraft(undefined)
     setRag(next)
@@ -109,8 +120,8 @@ function App() {
     download(kind === 'python' ? 'pipeline.py' : 'ragforge.yaml', await getText('/export/' + kind))
   }, 'Active configuration downloaded.')
   const ownRag = rag && rag.id !== atlas.id ? rag : undefined
-  const title = route === 'rags' ? 'My RAGs' : route === 'query' && ownRag ? 'Chat' : nav.find(item => item[0] === route)?.[1]
-  let content: ReactNode = <div className="panel">Connecting to RAGForge…</div>
+  const title = route === 'rags' ? 'My RAGs' : route === 'atlas' ? 'Atlas demo' : route === 'query' && ownRag ? 'Chat' : nav.find(item => item[0] === route)?.[1]
+  let content: ReactNode = <div className="panel">{browserBuild ? 'Starting the browser runtime. The first load may take a minute.' : 'Connecting to RAGForge…'}</div>
   if (route === 'rags') content = <RagLibrary busy={busy} run={run} open={openRag} onDelete={id => {
     if (id === rag?.id) selectRag(undefined)
   }}/>
@@ -119,7 +130,7 @@ function App() {
     <h2>Choose a RAG</h2><a className="text-link" href="#rags">Open My RAGs <ArrowRight size={15}/></a>
   </section>
   else if (workspace && draft) {
-    if (route === 'overview') content = <Overview workspace={workspace} loadDemo={loadDemo} busy={busy} />
+    if (route === 'overview' || route === 'atlas') content = <Overview workspace={workspace} loadDemo={loadDemo} busy={busy} />
     if (route === 'documents') content = <Documents workspace={workspace} busy={busy} run={run} refresh={refresh} loadDemo={loadDemo} />
     if (route === 'pipeline' || route === 'settings') content = <>
       {route === 'pipeline' && <PipelineFlow config={draft} theme={theme} />}
@@ -148,8 +159,10 @@ function App() {
     <aside className={'sidebar' + (menu ? ' sidebar-open' : '')}>
       <a className="logo" href={browserBuild ? '#rags' : '#overview'} aria-label="RAGForge home"><span className="logo-icon"><Layers3 size={21} /></span><span>RAG<span className="logo-accent">Forge</span><small>RETRIEVAL WORKSPACE</small></span></a>
       <nav aria-label="Main navigation">
-        {browserBuild && <a href="#rags" className={route === 'rags' ? 'nav-link selected' : 'nav-link'} aria-current={route === 'rags' ? 'page' : undefined}><Database size={17}/>My RAGs</a>}
-        {nav.map(([id, label, Icon], index) => (browserBuild && !rag && id !== 'learn') || (id === 'settings' && workspace?.public_demo) ? null : <div key={id}>
+        {browserBuild && <>{([
+          ['rags', 'My RAGs', Database], ['atlas', 'Atlas demo', Play], ['learn', 'Learning modules', BookOpen],
+        ] as const).map(([id, label, Icon]) => <a key={id} href={'#' + id} className={route === id ? 'nav-link selected' : 'nav-link'} aria-current={route === id ? 'page' : undefined}><Icon size={17}/>{label}</a>)}</>}
+        {nav.map(([id, label, Icon], index) => (browserBuild && (!rag || id === 'learn')) || (id === 'settings' && workspace?.public_demo) ? null : <div key={id}>
           {(index === 0 || index === 7 || index === 9) && <div className="nav-group">{index === 0 ? 'WORKSPACE' : index === 7 ? 'EXPERIMENTS' : 'RESOURCES'}</div>}
           <a href={'#' + id} className={route === id ? 'nav-link selected' : 'nav-link'} aria-current={route === id ? 'page' : undefined}><Icon size={17} />{id === 'query' && ownRag ? 'Chat' : label}</a>
         </div>)}
@@ -159,15 +172,15 @@ function App() {
     <div className="main-column">
       <header className="topbar">
         <button className="icon-button mobile-menu" aria-label={menu ? 'Close navigation' : 'Open navigation'} onClick={() => setMenu(!menu)}>{menu ? <X size={20} /> : <Menu size={20} />}</button>
-        <div className="breadcrumbs"><span>{route === 'rags' ? 'RAGForge' : rag?.name ?? 'Workspace'}</span><ChevronRight size={14} /><strong>{title}</strong></div>
+        <div className="breadcrumbs"><span>{!needsWorkspace || route === 'atlas' ? 'RAGForge' : rag?.name ?? 'Workspace'}</span><ChevronRight size={14} /><strong>{title}</strong></div>
         <div className="top-controls">
           {workspace && route !== 'rags' && <span className="mode-tag"><span className="status-dot" />{workspace.demo ? 'Atlas demo loaded' : ownRag ? 'Offline extractive' : workspace.config.generation.provider === 'mock' ? 'Offline mock' : workspace.config.generation.provider}</span>}
           <button className="icon-button" aria-label={theme === 'dark' ? 'Use light theme' : 'Use dark theme'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
         </div>
       </header>
       <main className="workspace">
-        {route !== 'overview' && <div className="page-title"><h1>{title}</h1><p>{route === 'query' && ownRag ? 'Start or resume a conversation with ' + ownRag.name + '.' : descriptions[route]}</p></div>}
-        {error && <div role="alert" className="alert"><CircleAlert size={18} /><span>{error}</span>{!workspace && route !== 'rags' && <button className="button" onClick={() => run(() => refresh(true))}>Retry connection</button>}</div>}
+        {route !== 'overview' && route !== 'atlas' && <div className="page-title"><h1>{title}</h1><p>{route === 'query' && ownRag ? 'Start or resume a conversation with ' + ownRag.name + '.' : descriptions[route]}</p></div>}
+        {error && <div role="alert" className="alert"><CircleAlert size={18} /><span>{error}</span>{!workspace && needsWorkspace && route !== 'learn' && <button className="button" onClick={() => run(() => refresh(true))}>Retry connection</button>}</div>}
         {notice && <div role="status" className="notice">{notice}</div>}
         {content}
       </main>
@@ -187,8 +200,8 @@ function Overview({ workspace, loadDemo, busy }: { workspace: Workspace; loadDem
     <section className="hero">
       <div className="hero-copy">
         <div className="hero-kicker"><span className="status-dot" /> LOCAL-FIRST RAG PLAYGROUND</div>
-        <h1>Retrieval workspace</h1>
-        <p>{workspace.public_demo ? 'Ask the Atlas sample documents a question, inspect its sources, or compare retrieval methods.' : descriptions.overview}</p>
+        <h1>{browserBuild && workspace.public_demo ? 'Atlas demo' : 'Retrieval workspace'}</h1>
+        <p>{workspace.public_demo ? descriptions.atlas : descriptions.overview}</p>
         <div className="actions">
           {browserBuild && !workspace.public_demo && !workspace.documents.length
             ? <a className="button primary" href="#documents"><FileStack size={16}/> Upload documents</a>

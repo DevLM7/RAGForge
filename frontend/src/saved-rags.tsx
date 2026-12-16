@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowRight, Database, MessageSquareText, Plus, Send, Trash2 } from 'lucide-react'
 import { useApi, type Answer } from './api'
 import {
-  atlas, createRag, deleteChat, deleteRag, listChats, listRags, saveTurn, type Chat, type Rag,
+  createRag, deleteChat, deleteRag, listChats, listRags, saveTurn, type Chat, type Rag,
 } from './browser-storage'
 import { AnswerPanel, Rankings, type Run } from './pages'
 
@@ -47,7 +47,7 @@ export function RagLibrary({ open, onDelete, busy, run }: {
     </section>
     <section className="panel flex flex-wrap items-center justify-between gap-3">
       <div><h2>Atlas demo</h2><p>Explore a sample RAG with six fictional documents.</p></div>
-      <button className="button" disabled={busy} onClick={() => open(atlas, 'query')}>Open Atlas demo <ArrowRight size={16}/></button>
+      <a className="button" href="#atlas">Open Atlas demo <ArrowRight size={16}/></a>
     </section>
   </>
 }

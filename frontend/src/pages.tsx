@@ -276,7 +276,7 @@ export function CompareLab({ active, run, busy, publicDemo }: {
 }
 
 function prose(markdown: string): ReactNode[] {
-  return markdown.split(/\n\n+/).map((part, i) => {
+  return markdown.replaceAll('\r\n', '\n').split(/\n\n+/).map((part, i) => {
     if (/^# /.test(part)) return <h2 key={i}>{part.slice(2)}</h2>
     if (/^## /.test(part)) return <h3 key={i}>{part.slice(3)}</h3>
     if (part.startsWith('```')) return <pre key={i}>{part.split('\n').slice(1,-1).join('\n')}</pre>
@@ -294,21 +294,34 @@ function inline(text: string): ReactNode[] {
 }
 export function Learn({ run }: { run: Run }) {
   const {api, getText} = useApi()
-  const [lessons, setLessons] = useState<Lesson[]>([])
+  const [lessons, setLessons] = useState<Lesson[]>()
+  const [loading, setLoading] = useState(true)
   const [selection, setSelection] = useState<Lesson>()
   const [content, setContent] = useState('')
-  useEffect(() => { void run(async () => setLessons(await api('/learn'))) }, [])
+  async function loadLessons() {
+    setLoading(true)
+    await run(async () => setLessons(browserBuild ? (await import('./browser-lessons')).lessons : await api('/learn')))
+    setLoading(false)
+  }
+  useEffect(() => { void loadLessons() }, [])
+  async function getAsset(lesson: Lesson, file: string) {
+    return browserBuild
+      ? (await import('./browser-lessons')).getLessonAsset(lesson.slug, file)
+      : getText('/learn/' + lesson.slug + '/' + file)
+  }
   function open(lesson: Lesson, file = 'README.md') {
-    void run(async () => { setContent(await getText('/learn/' + lesson.slug + '/' + file)); setSelection(lesson) })
+    void run(async () => { setContent(await getAsset(lesson, file)); setSelection(lesson) })
   }
   return <div className="learn-layout"><section className="panel lesson-list">
-    <h2>Curriculum</h2>{lessons.map(lesson => <button key={lesson.slug} className={selection?.slug === lesson.slug ? 'lesson selected' : 'lesson'} onClick={() => open(lesson)}>{lesson.title}<ArrowRight size={15}/></button>)}
-    {!lessons.length && <p>No curriculum files were found on this server.</p>}
+    <h2>Curriculum</h2>{lessons?.map(lesson => <button key={lesson.slug} className={selection?.slug === lesson.slug ? 'lesson selected' : 'lesson'} onClick={() => open(lesson)}>{lesson.title}<ArrowRight size={15}/></button>)}
+    {loading && <p>Loading lessons…</p>}
+    {lessons?.length === 0 && <p>No curriculum files were found.</p>}
+    {!loading && !lessons && <button className="button" onClick={() => void loadLessons()}>Retry loading lessons</button>}
   </section><article className="panel lesson-body">
     {selection ? <><div className="actions">
       <button className="button" onClick={() => open(selection)}>Lesson</button>
       <button className="button" onClick={() => open(selection, 'solutions.md')}>Solutions</button>
-      {['example.py','lesson.ipynb'].map(file => <button className="button" key={file} onClick={() => run(async () => download(file, await getText('/learn/'+selection.slug+'/'+file)))}><ArrowDownToLine size={15}/>{file === 'example.py' ? 'Python' : 'Notebook'}</button>)}
+      {['example.py','lesson.ipynb'].map(file => <button className="button" key={file} onClick={() => run(async () => download(file, await getAsset(selection, file)))}><ArrowDownToLine size={15}/>{file === 'example.py' ? 'Python' : 'Notebook'}</button>)}
     </div>{prose(content)}</> : <div><h2>Choose a lesson</h2><p>Work through each example locally or open the companion notebook in Jupyter.</p></div>}
   </article></div>
 }
