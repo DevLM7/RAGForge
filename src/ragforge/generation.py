@@ -118,6 +118,37 @@ class MockGenerator:
         yield self.generate(system, prompt, sources).text
 
 
+class ExtractiveGenerator(MockGenerator):
+    """Return a cited passage when it covers the question's key terms."""
+
+    name = "extractive"
+
+    def generate(self, system: str, prompt: str, sources: Sequence[Citation]) -> Generated:
+        question = tokens(json.loads(prompt)["question"])
+        terms = set(question) - STOP - {"many", "much", "s"}
+        years = {term for term in terms if re.fullmatch(r"(?:19|20)\d{2}", term)}
+        phrases = set(zip(question, question[1:]))
+        best: tuple[int, int] = (0, 0)
+        answer = INSUFFICIENT
+        for source in sources:
+            for sentence in re.split(r"(?<=[.!?])\s+|\n+", source.excerpt):
+                words = tokens(sentence)
+                observed = set(words)
+                overlap = len(terms & observed)
+                if overlap < max(1, (len(terms) + 1) // 2) or not years <= observed:
+                    continue
+                near = sum(
+                    first in terms and second in terms and (first, second) in phrases
+                    for first, second in zip(words, words[1:])
+                )
+                score = near, overlap
+                if score > best:
+                    best = score
+                    excerpt = CITATION_LIKE.sub("(source label)", sentence.strip())
+                    answer = f"“{excerpt}” [{source.label}]"
+        return Generated(text=answer)
+
+
 class HTTPGenerator:
     def __init__(self, config: GenerationConfig):
         self.config = config
@@ -262,7 +293,11 @@ class HTTPGenerator:
 
 
 def make_generator(config: GenerationConfig) -> Generator:
-    return MockGenerator() if config.provider == "mock" else HTTPGenerator(config)
+    if config.provider == "mock":
+        return MockGenerator()
+    if config.provider == "extractive":
+        return ExtractiveGenerator()
+    return HTTPGenerator(config)
 
 
 def ground(answer: str, sources: Sequence[Citation]) -> tuple[str, list[Citation], bool]:

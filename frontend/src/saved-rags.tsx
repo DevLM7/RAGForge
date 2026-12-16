@@ -124,7 +124,7 @@ export function SavedChats({ rag, hasDocuments, busy, run }: {
       </div>
       <form className="panel grid gap-4" onSubmit={submit}>
         <div><h2>{chat ? 'Continue chat' : 'New chat'}</h2>
-          {hasDocuments ? <p>Answers quote relevant passages from this RAG and include citations.</p>
+          {hasDocuments ? <p>Find cited passages and figures from your documents.</p>
             : <p><a className="text-link" href="#documents">Upload documents</a> to start asking questions.</p>}
         </div>
         <label className="field">Question<textarea required disabled={!hasDocuments || busy || !chats} rows={3} maxLength={2000}

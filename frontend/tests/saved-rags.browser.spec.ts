@@ -89,6 +89,18 @@ test('personal RAGs and their chats survive reload without sharing documents', a
   await expect(page.getByLabel('Retrieval method')).toHaveValue('bm25')
   await expect(page.getByLabel('PDF page limit')).toHaveValue('150')
 
+  await page.getByRole('link', {name: 'My RAGs', exact: true}).click()
+  await createRag(page, 'Financial tables')
+  await page.getByLabel('Files', {exact: true}).setInputFiles({
+    name: 'annual.txt', mimeType: 'text/plain',
+    buffer: Buffer.from('Morrow Labs\n(In millions)\n2026 2025\nNet income $ 7,420 $ 6,214\n\nCash paid for income taxes, net in 2026 was $ 49.'),
+  })
+  await page.getByRole('button', {name: 'Upload and index'}).click()
+  await expect(page.getByText('annual.txt', {exact: true})).toBeVisible()
+  await page.getByRole('link', {name: 'Open chat'}).click()
+  await ask(page, "What was Morrow's net income in 2026?", '[S1] annual.txt')
+  await expect(page.locator('p.answer')).toHaveText('Net income in 2026 was $7,420 million. [S1]')
+
   const visitor = await browser.newPage()
   try {
     await visitor.goto('./')

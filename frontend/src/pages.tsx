@@ -129,8 +129,8 @@ export function ConfigEditor({ config, onChange }: { config: Config; onChange: (
     </div></fieldset>
     <fieldset><legend>Prompt & generation</legend><div className="field-grid">
       <Select label="Prompt style" value={config.generation.prompt_style} options={['concise','detailed']} change={prompt_style => stage('generation', {prompt_style: prompt_style as Config['generation']['prompt_style']})}/>
-      {!browserBuild && <Select label="LLM provider" value={config.generation.provider} options={['mock','ollama','openai','gemini','anthropic','compatible']} change={provider => stage('generation', {provider: provider as Config['generation']['provider'], model:''})}/>}
-      {config.generation.provider !== 'mock' && <label className="field">Generation model<input required value={config.generation.model} onChange={e => stage('generation', {model:e.target.value})} maxLength={200}/></label>}
+      {!browserBuild && <Select label="Answer provider" value={config.generation.provider} options={['mock','extractive','ollama','openai','gemini','anthropic','compatible']} change={provider => stage('generation', {provider: provider as Config['generation']['provider'], model:''})}/>}
+      {!['mock', 'extractive'].includes(config.generation.provider) && <label className="field">Generation model<input required value={config.generation.model} onChange={e => stage('generation', {model:e.target.value})} maxLength={200}/></label>}
       <Numeric label="Temperature" value={config.generation.temperature} min={0} max={1} step={0.1} change={temperature => stage('generation', {temperature})}/>
       <Numeric label="Context budget" value={config.generation.context_tokens} min={32} max={32000} change={context_tokens => stage('generation', {context_tokens})}/>
       <Numeric label="Max output tokens" value={config.generation.max_tokens} min={1} max={8192} change={max_tokens => stage('generation', {max_tokens})}/>
@@ -213,7 +213,7 @@ function Scatter({ projection }: { projection: Projection }) {
 }
 
 export function AnswerPanel({ answer }: { answer: Answer }) {
-  return <section className="panel"><div className="section-head"><div><h2>Answer</h2><p>{answer.provider === 'mock' ? 'Offline mock' : answer.provider} · {number(answer.total_ms)} ms total · {number(answer.retrieval_ms)} ms retrieval · {number(answer.generation_ms)} ms generation</p></div></div>
+  return <section className="panel"><div className="section-head"><div><h2>Answer</h2><p>{answer.provider === 'mock' ? 'Offline mock' : answer.provider === 'extractive' ? 'Document evidence' : answer.provider} · {number(answer.total_ms)} ms total · {number(answer.retrieval_ms)} ms retrieval · {number(answer.generation_ms)} ms generation</p></div></div>
     <p className="answer">{answer.answer}</p>
     <p>{answer.usage ? 'Provider tokens · ' + (answer.usage.input_tokens ?? '—') + ' input / ' + (answer.usage.output_tokens ?? '—') + ' output' : 'Prompt budget estimate · ' + answer.estimated_input_tokens + ' UTF-8 bytes'}</p>
     {answer.sources.length > 0 && <div className="result-list">{answer.sources.map(source => <details className="result" key={source.label}><summary>[{source.label}] {source.source}{source.page ? ' · page '+source.page : ''}</summary><p>{source.excerpt}</p></details>)}</div>}

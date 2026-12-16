@@ -8,7 +8,7 @@ export interface Config {
   embedding: { provider: 'hash' | 'sentence-transformers' | 'openai' | 'compatible' | 'ollama'; model: string; dimensions: number; batch_size: number; cache_size: number }
   store: { backend: 'numpy' | 'faiss' | 'chroma' | 'qdrant'; metric: 'cosine' | 'dot' | 'euclidean'; path: string | null }
   retrieval: { method: 'dense' | 'bm25' | 'hybrid'; top_k: number; candidates: number; rrf_k: number; reranker: 'none' | 'overlap' | 'cross-encoder'; reranker_model: string; min_dense_score: number }
-  generation: { provider: 'mock' | 'ollama' | 'openai' | 'gemini' | 'anthropic' | 'compatible'; model: string; temperature: number; max_tokens: number; context_tokens: number; timeout: number; retries: number; history_turns: number; prompt_style: 'concise' | 'detailed' }
+  generation: { provider: 'mock' | 'extractive' | 'ollama' | 'openai' | 'gemini' | 'anthropic' | 'compatible'; model: string; temperature: number; max_tokens: number; context_tokens: number; timeout: number; retries: number; history_turns: number; prompt_style: 'concise' | 'detailed' }
 }
 export interface DocumentRow { id: string; source: string; page: number | null; characters: number; metadata: Metadata; chunks: number }
 export interface Workspace { documents: DocumentRow[]; chunks: number; config: Config; demo: boolean; public_demo?: boolean }

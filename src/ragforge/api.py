@@ -21,7 +21,7 @@ from pydantic import Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .chunking import TextChunker
-from .config import LoaderConfig, PipelineConfig, atomic_text
+from .config import GenerationConfig, LoaderConfig, PipelineConfig, atomic_text
 from .evaluation import evaluate, load_dataset
 from .ingestion import FileLoader
 from .models import Document, IngestReport, Metadata, Model, Turn
@@ -68,7 +68,10 @@ class Workspace:
         self.dataset = load_dataset()
         self.default = PipelineConfig()
         if browser_workspace:
-            self.default = PipelineConfig(loader=LoaderConfig(max_pages=200))
+            self.default = PipelineConfig(
+                loader=LoaderConfig(max_pages=200),
+                generation=GenerationConfig(provider="extractive"),
+            )
         elif not public_demo:
             self.default = PipelineConfig.model_validate(
                 {
@@ -103,14 +106,15 @@ class Workspace:
                 cfg.embedding.provider != "hash"
                 or cfg.store.backend != "numpy"
                 or cfg.retrieval.reranker == "cross-encoder"
-                or cfg.generation.provider != "mock"
+                or cfg.generation.provider not in {"mock", "extractive"}
             ):
                 raise ValueError("Choose providers that run entirely in the browser")
             return cfg.model_copy(
                 update={
+                    "generation": cfg.generation.model_copy(update={"provider": "extractive"}),
                     "loader": cfg.loader.model_copy(
                         update={"allow_urls": False, "url_hosts": (), "ocr": False}
-                    )
+                    ),
                 }
             )
         allowed = (

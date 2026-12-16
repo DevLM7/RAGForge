@@ -151,6 +151,7 @@ def test_browser_workspace_uses_saved_documents_and_offline_providers(tmp_path, 
     assert workspace["documents"] == []
     config = workspace["config"]
     assert config["loader"]["max_pages"] == 200
+    assert config["generation"]["provider"] == "extractive"
     config["loader"].update(allow_urls=True, ocr=True, max_pages=150)
     config["retrieval"]["method"] = "bm25"
     response = client.put("/api/config", json=config)
@@ -174,6 +175,23 @@ def test_browser_workspace_uses_saved_documents_and_offline_providers(tmp_path, 
     remote = {**config, "embedding": {**config["embedding"], "provider": "openai"}}
     assert reopened.put("/api/config", json=remote).status_code == 400
     assert reopened.post("/api/compare", json={"configs": [config, remote]}).status_code == 400
+
+
+def test_saved_browser_workspace_upgrades_extractively_without_reuploading(tmp_path):
+    path = tmp_path / "workspace.json"
+    original = TestClient(create_app(path), headers=HEADERS)
+    assert (
+        original.post(
+            "/api/documents?name=annual.txt",
+            headers={"Content-Type": "application/octet-stream"},
+            content=b"(In thousands)\n2026 2025\nNet income $ 720 $ 690",
+        ).status_code
+        == 200
+    )
+    reopened = TestClient(create_app(path, browser_workspace=True), headers=HEADERS)
+    response = reopened.post("/api/query", json={"question": "What was net income in 2026?"})
+    assert response.json()["provider"] == "extractive"
+    assert response.json()["answer"] == "Net income in 2026 was $720 thousand. [S1]"
 
 
 @pytest.mark.parametrize("change_limits", [False, True])

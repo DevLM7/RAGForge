@@ -166,7 +166,7 @@ class ProviderJudge:
     """Optional rubric-based judge returning bounded scores from a separate generator."""
 
     def __init__(self, generator):
-        if generator.name == "mock":
+        if generator.name in {"mock", "extractive"}:
             raise ValueError("a live generator is required for judge scores")
         self.generator = generator
 

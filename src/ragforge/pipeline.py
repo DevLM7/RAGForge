@@ -47,8 +47,9 @@ from .models import (
     Retrieved,
     Turn,
 )
-from .retrieval import BM25, MAX_SPARSE_TOKENS, HybridRetriever, make_reranker
+from .retrieval import BM25, MAX_SPARSE_TOKENS, HybridRetriever, make_reranker, matches
 from .stores import make_store
+from .table_evidence import find_table_evidence, metric_lookup
 
 MAX_CORPUS_CHARS = 3_000_000
 MAX_VECTOR_VALUES = 6_000_000
@@ -357,7 +358,7 @@ class RAGPipeline:
 
     def _prepare(
         self, question: str, metadata: Metadata | None, history: Sequence[Turn]
-    ) -> tuple[list[Retrieved], str, str, list[Citation], float]:
+    ) -> tuple[list[Retrieved], str, str, list[Citation], float, str | None]:
         question = question.strip()
         if not question or len(question) > 2000:
             raise ValueError("question must contain 1 to 2000 characters")
@@ -366,10 +367,37 @@ class RAGPipeline:
         search = question
         if history and self.config.generation.history_turns and len(question.split()) <= 6:
             search = f"{history[-1].question} {question}"
-        results = self.retrieve(search, metadata=metadata)
+        history_turns = self.config.generation.history_turns
+        prior_questions = (
+            (turn.question for turn in reversed(history[-history_turns:])) if history_turns else ()
+        )
+        lookup = (
+            metric_lookup(question, prior_questions)
+            if self.generator.name == "extractive"
+            else None
+        )
+        with self._lock:
+            results = self.retrieve(search, metadata=metadata)
+            table = (
+                find_table_evidence(
+                    lookup, (doc for doc in self._documents.values() if matches(doc, metadata))
+                )
+                if lookup
+                else None
+            )
+        if table:
+            answer, snippet = table
+            results = [
+                Retrieved(chunk=snippet, score=1, scores={"table": 1}, rank=1),
+                *(row for row in results if row.chunk.id != snippet.id),
+            ][: self.config.retrieval.top_k]
+            results = [row.model_copy(update={"rank": rank}) for rank, row in enumerate(results, 1)]
         elapsed = (perf_counter() - start) * 1000
         system, prompt, sources = self.prompt_builder.build(question, results, history)
-        return results, system, prompt, sources, elapsed
+        extracted = INSUFFICIENT if lookup else None
+        if table and sources and sources[0].excerpt == snippet.text.strip():
+            extracted = f"{answer} [{sources[0].label}]"
+        return results, system, prompt, sources, elapsed, extracted
 
     def query(
         self, question: str, *, metadata: Metadata | None = None, history: Sequence[Turn] = ()
@@ -384,10 +412,14 @@ class RAGPipeline:
         streamer: StreamingGenerator | None = None,
     ) -> Response:
         started = perf_counter()
-        results, system, prompt, offered, retrieval_ms = self._prepare(question, metadata, history)
+        results, system, prompt, offered, retrieval_ms, extracted = self._prepare(
+            question, metadata, history
+        )
         generation_start = perf_counter()
         generated = Generated(text=INSUFFICIENT)
-        if offered:
+        if extracted is not None:
+            generated = Generated(text=extracted)
+        elif offered:
             generated = (
                 Generated(text="".join(streamer.stream(system, prompt, offered)))
                 if streamer

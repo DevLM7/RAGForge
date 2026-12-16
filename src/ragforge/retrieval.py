@@ -13,7 +13,7 @@ import numpy as np
 from .config import RetrievalConfig, Similarity
 from .embeddings import TOKEN, tokens
 from .interfaces import Embedder, Matrix, Reranker, VectorStore
-from .models import Chunk, Metadata, Retrieved
+from .models import Chunk, Document, Metadata, Retrieved
 
 MAX_SPARSE_TOKENS = 2_000_000
 
@@ -37,7 +37,7 @@ def similarity(matrix: Matrix, vector: Matrix, metric: Similarity = "cosine") ->
     return np.divide(dot, denom, out=np.zeros_like(dot), where=denom != 0)
 
 
-def matches(chunk: Chunk, metadata: Metadata | None) -> bool:
+def matches(chunk: Chunk | Document, metadata: Metadata | None) -> bool:
     return not metadata or all(
         key in chunk.metadata and chunk.metadata[key] == value for key, value in metadata.items()
     )

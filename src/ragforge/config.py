@@ -81,7 +81,9 @@ class RetrievalConfig(Model):
 
 
 class GenerationConfig(Model):
-    provider: Literal["mock", "ollama", "openai", "gemini", "anthropic", "compatible"] = "mock"
+    provider: Literal[
+        "mock", "extractive", "ollama", "openai", "gemini", "anthropic", "compatible"
+    ] = "mock"
     model: str = Field(default="", max_length=200)
     temperature: float = Field(default=0.1, ge=0, le=1)
     max_tokens: int = Field(default=400, ge=1, le=8192)
@@ -93,7 +95,7 @@ class GenerationConfig(Model):
 
     @model_validator(mode="after")
     def require_model(self) -> Self:
-        if self.provider != "mock" and not self.model.strip():
+        if self.provider not in {"mock", "extractive"} and not self.model.strip():
             raise ValueError("a model is required for a live generation provider")
         return self
 
