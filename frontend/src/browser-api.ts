@@ -23,7 +23,7 @@ function startWorker(): Worker {
     else request.resolve(new Response(data.body, {status: data.status, headers: data.headers}))
   }
   engine.onerror = () => {
-    for (const request of pending.values()) request.reject(new Error('Could not start the Atlas demo. Try again.'))
+    for (const request of pending.values()) request.reject(new Error('Could not start RAGForge. Try again.'))
     pending.clear()
     engine.terminate()
     worker = undefined
@@ -31,16 +31,13 @@ function startWorker(): Worker {
   return engine
 }
 
-export function browserRequest(path: string, init: RequestInit): Promise<Response> {
-  if (init.body != null && typeof init.body !== 'string') {
-    return Promise.reject(new Error('File uploads are unavailable in the public Atlas demo.'))
-  }
+export function browserRequest(ragId: string | undefined, path: string, init: RequestInit): Promise<Response> {
   const engine = worker ??= startWorker()
   const id = ++nextId
   return new Promise((resolve, reject) => {
     pending.set(id, {resolve, reject})
     engine.postMessage({
-      id, path, method: init.method ?? 'GET', body: init.body ?? '',
+      id, ragId, path, method: init.method ?? 'GET', body: init.body ?? '',
       headers: Object.fromEntries(new Headers(init.headers).entries()),
     })
   })

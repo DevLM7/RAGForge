@@ -1,0 +1,77 @@
+import { expect, test, type Page } from '@playwright/test'
+
+async function createRag(page: Page, name: string) {
+  await page.getByLabel('RAG name').fill(name)
+  await page.getByRole('button', {name: 'Create RAG'}).click()
+  await expect(page.getByRole('heading', {name: 'Upload documents'})).toBeVisible()
+  await expect(page.getByText('No documents indexed.')).toBeVisible()
+}
+
+async function ask(page: Page, question: string, citation: string) {
+  await page.getByLabel('Question', {exact: true}).fill(question)
+  await page.getByRole('button', {name: 'Send question'}).click()
+  await expect(page.getByRole('status')).toHaveText('Chat saved.')
+  await expect(page.getByRole('region', {name: 'Conversation'}).getByText(citation, {exact: true})).toBeVisible()
+}
+
+test('personal RAGs and their chats survive reload without sharing documents', async ({page, browser}) => {
+  await page.goto('./')
+  await createRag(page, 'Orchard notes')
+  await page.getByLabel('Files', {exact: true}).setInputFiles({
+    name: 'orchard.txt', mimeType: 'text/plain',
+    buffer: Buffer.from('The orchard harvested 742 peaches in September. Café staff counted the boxes.'),
+  })
+  await page.getByRole('button', {name: 'Upload and index'}).click()
+  await expect(page.getByText('orchard.txt', {exact: true})).toBeVisible()
+  await page.getByRole('link', {name: 'Pipeline builder'}).click()
+  await page.getByLabel('Retrieval method').selectOption('bm25')
+  await page.getByRole('button', {name: 'Apply configuration'}).click()
+  await expect(page.getByRole('status')).toHaveText('Pipeline configuration applied.')
+  await page.getByRole('link', {name: 'Chat', exact: true}).click()
+
+  const firstQuestion = 'How many peaches did the orchard harvest?'
+  await ask(page, firstQuestion, '[S1] orchard.txt')
+  await expect(page.locator('p.answer')).toContainText('742 peaches in September')
+  await page.getByRole('button', {name: 'New chat', exact: true}).click()
+  await ask(page, 'Who counted the boxes?', '[S1] orchard.txt')
+  await expect(page.locator('p.answer')).toContainText('Café staff counted the boxes')
+
+  await page.getByRole('link', {name: 'My RAGs', exact: true}).click()
+  await createRag(page, 'Ferry notes')
+  await page.getByLabel('Files', {exact: true}).setInputFiles({
+    name: 'ferry.txt', mimeType: 'text/plain', buffer: Buffer.from('The Maple ferry boards at North Pier.'),
+  })
+  await page.getByRole('button', {name: 'Upload and index'}).click()
+  await expect(page.getByText('ferry.txt', {exact: true})).toBeVisible()
+  await expect(page.getByText('orchard.txt', {exact: true})).toHaveCount(0)
+  await page.getByRole('link', {name: 'Chat', exact: true}).click()
+  await ask(page, 'Where does the Maple ferry board?', '[S1] ferry.txt')
+  await expect(page.getByRole('button', {name: firstQuestion, exact: true})).toHaveCount(0)
+
+  await page.reload()
+  await expect(page.getByText('[S1] ferry.txt', {exact: true})).toBeVisible()
+  await page.getByRole('link', {name: 'My RAGs', exact: true}).click()
+  await page.getByRole('button', {name: 'Orchard notes', exact: true}).click()
+  await page.getByRole('button', {name: firstQuestion, exact: true}).click()
+  await expect(page.locator('p.answer')).toContainText('742 peaches in September')
+  await expect(page.getByText('[S1] ferry.txt', {exact: true})).toHaveCount(0)
+  await expect(page.getByRole('button', {name: 'Who counted the boxes?', exact: true})).toBeVisible()
+  await page.getByLabel('Question', {exact: true}).fill('When were the peaches harvested?')
+  await page.getByRole('button', {name: 'Send question'}).click()
+  await expect(page.getByRole('status')).toHaveText('Chat saved.')
+  await expect(page.getByRole('heading', {name: 'Answer', exact: true})).toHaveCount(2)
+  await page.getByRole('link', {name: 'Pipeline builder'}).click()
+  await expect(page.getByLabel('Retrieval method')).toHaveValue('bm25')
+
+  const visitor = await browser.newPage()
+  try {
+    await visitor.goto('./')
+    await expect(visitor.getByText('Your saved RAGs will appear here.')).toBeVisible()
+    await visitor.getByRole('button', {name: 'Open Atlas demo'}).click()
+    await visitor.getByRole('button', {name: 'Use sample question'}).click()
+    await visitor.getByRole('button', {name: 'Run query'}).click()
+    await expect(visitor.getByText('[S1] atlas/microgrid.md', {exact: true})).toBeVisible()
+  } finally {
+    await visitor.close()
+  }
+})

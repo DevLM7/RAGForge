@@ -37,6 +37,20 @@ jobs:
           VITE_RAGFORGE_BROWSER: '1'
       - run: git archive --format=zip -o frontend/dist/ragforge-browser.zip HEAD src/ragforge docs/learn
       - run: python3 scripts/build_browser_runtime.py frontend/dist/runtime
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Test the publishable browser build
+        working-directory: frontend
+        run: |
+          site_root=$(mktemp -d)
+          repo_name=${GITHUB_REPOSITORY#*/}
+          ln -s "$GITHUB_WORKSPACE/frontend/dist" "$site_root/$repo_name"
+          python3 -m http.server 4173 --bind 127.0.0.1 --directory "$site_root" &
+          server=$!
+          trap 'kill "$server"' EXIT
+          export RAGFORGE_BROWSER_TEST_URL="http://127.0.0.1:4173/$repo_name/"
+          curl --fail --silent --retry 5 --retry-connrefused "$RAGFORGE_BROWSER_TEST_URL" -o /dev/null
+          npx playwright test
       - uses: actions/upload-pages-artifact@v3
         with:
           name: ${{ env.PAGES_ARTIFACT }}

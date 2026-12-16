@@ -1,8 +1,10 @@
 # Deployment
 
-## Public Atlas demo
+## Public playground
 
-GitHub Pages serves the React playground. The demo runs the Python pipeline in a browser worker and indexes the six bundled Atlas documents when it opens. Visitors can ask questions, inspect citations, explore the labs, and compare retrieval methods. The public workspace uses a fixed offline pipeline and does not accept uploads, remote URLs, or shared configuration edits. It needs no provider API keys.
+GitHub Pages serves the React playground and the Python runtime. Visitors can create named RAG workspaces, upload TXT, Markdown, PDF, CSV, JSON, DOCX, and HTML files, and ask questions with citations. The browser worker runs the pipeline with hash embeddings, a NumPy index, and extractive answers. PDFs need a text layer.
+
+Each RAG's parsed documents, configuration, and chats are saved in IndexedDB on the current browser and device. When a RAG reopens, it rebuilds the index from its saved documents and configuration. The hosted playground sends no documents or chats to a backend. The read-only Atlas demo is available from **My RAGs**.
 
 The GitHub Pages workflow builds the browser variant on changes to `main` and publishes it with the bundled Python source and lessons.
 

@@ -3,11 +3,11 @@ import { Background, Controls, MarkerType, ReactFlow } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { ArrowDownToLine, ArrowRight, Database, FilePlus2, Play, Trash2 } from 'lucide-react'
 import {
-  api, csv, download, getText, upload, type Answer, type Chunk, type Comparison, type Config,
+  browserBuild, csv, download, useApi, type Answer, type Chunk, type Comparison, type Config,
   type Evaluation, type Lesson, type Metadata, type Projection, type Retrieved, type Turn, type Workspace,
 } from './api'
 
-type Run = (action: () => Promise<unknown>, success?: string) => Promise<void>
+export type Run = (action: () => Promise<unknown>, success?: string) => Promise<void>
 const number = (value: number, places = 2) => Number(value.toFixed(places)).toLocaleString('en-US')
 const sampleText = 'The Ridge observatory measures rainfall with a tipping bucket rain gauge. Each tip represents 0.2 millimeters of rain.\n\nThe Juniper ferry connects North Pier and Maple Quay. Passengers may bring bicycles when space is available.'
 const sampleQuestion = 'What percentage charge is reserved for emergency lighting?'
@@ -15,6 +15,7 @@ const sampleQuestion = 'What percentage charge is reserved for emergency lightin
 export function Documents({ workspace, busy, run, refresh, loadDemo }: {
   workspace: Workspace; busy: boolean; run: Run; refresh: () => Promise<void>; loadDemo: () => void
 }) {
+  const {api, upload} = useApi()
   const [files, setFiles] = useState<File[]>([])
   const [topic, setTopic] = useState('')
   const [url, setUrl] = useState('')
@@ -22,7 +23,14 @@ export function Documents({ workspace, busy, run, refresh, loadDemo }: {
   function submit(event: FormEvent) {
     event.preventDefault()
     void run(async () => {
-      try { for (const file of files) await upload(file, topic) }
+      try {
+        for (const file of files) {
+          if (file.size > workspace.config.loader.max_bytes) {
+            throw new Error(file.name + ' exceeds the per-file upload limit.')
+          }
+          await upload(file, topic)
+        }
+      }
       finally { await refresh() }
       setFiles([]); setInputKey(key => key + 1)
     }, 'Upload processed. Duplicate content is skipped.')
@@ -33,15 +41,18 @@ export function Documents({ workspace, busy, run, refresh, loadDemo }: {
         <div><h2>Upload documents</h2><p>TXT, Markdown, PDF, CSV, JSON, DOCX, and HTML. Up to {number(workspace.config.loader.max_bytes / 1048576)} MiB per file.</p></div>
         <label className="field">Files<input key={inputKey} type="file" multiple accept=".txt,.md,.markdown,.pdf,.csv,.json,.docx,.html,.htm" onChange={event => setFiles(Array.from(event.target.files ?? []))} /></label>
         <label className="field">Topic metadata<input value={topic} maxLength={80} placeholder="Optional" onChange={e => setTopic(e.target.value)} /></label>
-        <div><button className="button primary" disabled={!files.length || busy}><FilePlus2 size={16}/> Upload files</button></div>
+        <div><button className="button primary" disabled={!files.length || busy}><FilePlus2 size={16}/> {browserBuild ? 'Upload and index' : 'Upload files'}</button></div>
       </form>
-      <div className="panel grid gap-4 content-start">
+      {browserBuild ? <div className="panel grid gap-4 content-start">
+        <div><h2>Ask your documents</h2><p>After you upload files, open a chat to ask questions and see citations from this RAG.</p></div>
+        <div><a href="#query" className="button">Open chat <ArrowRight size={16}/></a></div>
+      </div> : <div className="panel grid gap-4 content-start">
         <div><h2>Atlas demonstration</h2><p>Load six fictional source documents about science, energy, and community services.</p></div>
         <div><button className="button" disabled={busy} onClick={loadDemo}><Database size={16} /> Load Atlas demo</button></div>
         {workspace.config.loader.allow_urls && <form onSubmit={e => { e.preventDefault(); void run(async () => { await api('/url', {url}); await refresh(); setUrl('') }, 'Web page indexed.') }} className="grid gap-3">
           <label className="field">Public HTTPS page<input type="url" value={url} onChange={e => setUrl(e.target.value)} required /></label><div><button className="button" disabled={busy}>Index page</button></div>
         </form>}
-      </div>
+      </div>}
     </div>}
     <section className="panel"><div className="section-head"><div><h2>Indexed documents</h2><p>{workspace.documents.length} sources · {workspace.chunks} chunks</p></div></div>
       {workspace.documents.length ? <div className="table-scroll"><table><thead><tr><th>Source</th><th>Page</th><th>Topic</th><th>Chunks</th><th>Characters</th>{!workspace.public_demo && <th><span className="sr-only">Actions</span></th>}</tr></thead>
@@ -92,29 +103,29 @@ export function ConfigEditor({ config, onChange }: { config: Config; onChange: (
       <Numeric label="File limit (bytes)" value={config.loader.max_bytes} min={1024} max={33554432} change={max_bytes => stage('loader', {max_bytes})}/>
       <Numeric label="Extracted characters" value={config.loader.max_chars} min={100} max={2000000} change={max_chars => stage('loader', {max_chars})}/>
       <Select label="Preprocessor" value={config.preprocessing} options={['clean', 'identity']} change={preprocessing => onChange({...config, preprocessing: preprocessing as Config['preprocessing']})}/>
-      <label className="checkbox"><input type="checkbox" checked={config.loader.ocr} onChange={e => stage('loader', {ocr:e.target.checked})}/> Enable OCR if allowed by server</label>
+      {!browserBuild && <label className="checkbox"><input type="checkbox" checked={config.loader.ocr} onChange={e => stage('loader', {ocr:e.target.checked})}/> Enable OCR if allowed by server</label>}
     </div></fieldset>
     <fieldset><legend>Chunking & embeddings</legend><div className="field-grid">
       <Select label="Chunking strategy" value={config.chunking.strategy} options={['fixed','token','sliding','recursive','semantic']} change={strategy => stage('chunking', {strategy: strategy as Config['chunking']['strategy'], overlap: strategy === 'fixed' ? 0 : config.chunking.overlap})}/>
       <Numeric label="Chunk size" value={config.chunking.size} min={1} max={4000} change={size => stage('chunking', {size, overlap: Math.max(0, Math.min(config.chunking.overlap, size - 1))})}/>
       {config.chunking.strategy !== 'fixed' && <Numeric label="Chunk overlap" value={config.chunking.overlap} min={0} max={config.chunking.size - 1} change={overlap => stage('chunking', {overlap})}/>}
       {config.chunking.strategy === 'semantic' && <Numeric label="Semantic boundary threshold" value={config.chunking.threshold} min={-1} max={1} step={0.01} change={threshold => stage('chunking', {threshold})}/>}
-      <Select label="Embedding provider" value={config.embedding.provider} options={['hash','sentence-transformers','openai','compatible','ollama']} change={provider => stage('embedding', {provider: provider as Config['embedding']['provider'], model:''})}/>
+      {!browserBuild && <Select label="Embedding provider" value={config.embedding.provider} options={['hash','sentence-transformers','openai','compatible','ollama']} change={provider => stage('embedding', {provider: provider as Config['embedding']['provider'], model:''})}/>}
       {config.embedding.provider === 'hash' ? <Numeric label="Hash dimensions" value={config.embedding.dimensions} min={8} max={8192} change={dimensions => stage('embedding', {dimensions})}/>
         : <label className="field">Embedding model<input value={config.embedding.model} onChange={e => stage('embedding', {model:e.target.value})} placeholder="Provider default" maxLength={200}/></label>}
     </div></fieldset>
     <fieldset><legend>Storage, retrieval & ranking</legend><div className="field-grid">
-      <Select label="Vector store" value={config.store.backend} options={['numpy','faiss','chroma','qdrant']} change={backend => stage('store', {backend: backend as Config['store']['backend']})}/>
+      {!browserBuild && <Select label="Vector store" value={config.store.backend} options={['numpy','faiss','chroma','qdrant']} change={backend => stage('store', {backend: backend as Config['store']['backend']})}/>}
       <Select label="Similarity metric" value={config.store.metric} options={['cosine','dot','euclidean']} change={metric => stage('store', {metric: metric as Config['store']['metric']})}/>
       <Select label="Retrieval method" value={config.retrieval.method} options={['dense','bm25','hybrid']} change={method => stage('retrieval', {method: method as Config['retrieval']['method']})}/>
       <Numeric label="Top K" value={config.retrieval.top_k} min={1} max={50} change={top_k => stage('retrieval', {top_k, candidates: Math.max(top_k, config.retrieval.candidates)})}/>
       <Numeric label="Reranker candidates" value={config.retrieval.candidates} min={config.retrieval.top_k} max={100} change={candidates => stage('retrieval', {candidates})}/>
-      <Select label="Reranker" value={config.retrieval.reranker} options={['none','overlap','cross-encoder']} change={reranker => stage('retrieval', {reranker: reranker as Config['retrieval']['reranker']})}/>
+      <Select label="Reranker" value={config.retrieval.reranker} options={browserBuild ? ['none','overlap'] : ['none','overlap','cross-encoder']} change={reranker => stage('retrieval', {reranker: reranker as Config['retrieval']['reranker']})}/>
       {config.retrieval.reranker === 'cross-encoder' && <label className="field">Cross-encoder model<input value={config.retrieval.reranker_model} onChange={e => stage('retrieval', {reranker_model:e.target.value})} required/></label>}
     </div></fieldset>
     <fieldset><legend>Prompt & generation</legend><div className="field-grid">
       <Select label="Prompt style" value={config.generation.prompt_style} options={['concise','detailed']} change={prompt_style => stage('generation', {prompt_style: prompt_style as Config['generation']['prompt_style']})}/>
-      <Select label="LLM provider" value={config.generation.provider} options={['mock','ollama','openai','gemini','anthropic','compatible']} change={provider => stage('generation', {provider: provider as Config['generation']['provider'], model:''})}/>
+      {!browserBuild && <Select label="LLM provider" value={config.generation.provider} options={['mock','ollama','openai','gemini','anthropic','compatible']} change={provider => stage('generation', {provider: provider as Config['generation']['provider'], model:''})}/>}
       {config.generation.provider !== 'mock' && <label className="field">Generation model<input required value={config.generation.model} onChange={e => stage('generation', {model:e.target.value})} maxLength={200}/></label>}
       <Numeric label="Temperature" value={config.generation.temperature} min={0} max={1} step={0.1} change={temperature => stage('generation', {temperature})}/>
       <Numeric label="Context budget" value={config.generation.context_tokens} min={32} max={32000} change={context_tokens => stage('generation', {context_tokens})}/>
@@ -127,6 +138,7 @@ export function ConfigEditor({ config, onChange }: { config: Config; onChange: (
 export function Probe({ mode, workspace, run, busy }: {
   mode: 'chunking' | 'embeddings' | 'retrieval' | 'query' | 'evaluation'; workspace: Workspace; run: Run; busy: boolean
 }) {
+  const {api} = useApi()
   const [input, setInput] = useState(mode === 'chunking' ? sampleText : mode === 'embeddings' ?
     'rain gauge\nrainfall measurements\nsolar battery\nenergy storage\nrepair tool library' : '')
   const [topic, setTopic] = useState('')
@@ -196,7 +208,7 @@ function Scatter({ projection }: { projection: Projection }) {
   </section>
 }
 
-function AnswerPanel({ answer }: { answer: Answer }) {
+export function AnswerPanel({ answer }: { answer: Answer }) {
   return <section className="panel"><div className="section-head"><div><h2>Answer</h2><p>{answer.provider === 'mock' ? 'Offline mock' : answer.provider} · {number(answer.total_ms)} ms total · {number(answer.retrieval_ms)} ms retrieval · {number(answer.generation_ms)} ms generation</p></div></div>
     <p className="answer">{answer.answer}</p>
     <p>{answer.usage ? 'Provider tokens · ' + (answer.usage.input_tokens ?? '—') + ' input / ' + (answer.usage.output_tokens ?? '—') + ' output' : 'Prompt budget estimate · ' + answer.estimated_input_tokens + ' UTF-8 bytes'}</p>
@@ -204,7 +216,7 @@ function AnswerPanel({ answer }: { answer: Answer }) {
   </section>
 }
 
-function Rankings({ rows }: { rows: Retrieved[] }) {
+export function Rankings({ rows }: { rows: Retrieved[] }) {
   return <section className="panel"><div className="section-head"><div><h2>Retrieved chunks</h2><p>{rows.length} {rows.length === 1 ? 'result' : 'results'} ranked by the active scoring pipeline.</p></div></div>
     {!rows.length && <p className="empty">No matching chunks were retrieved.</p>}
     <div className="result-list">{rows.map(row => <article className="result" key={row.chunk.id}>
@@ -235,6 +247,7 @@ function EvaluationPanel({ evaluation }: { evaluation: Evaluation }) {
 export function CompareLab({ active, run, busy, publicDemo }: {
   active: Config; run: Run; busy: boolean; publicDemo?: boolean
 }) {
+  const {api} = useApi()
   const [configs, setConfigs] = useState<Config[]>([active, {...active, retrieval:{...active.retrieval, method:active.retrieval.method === 'bm25' ? 'dense' : 'bm25'}}])
   const [questions, setQuestions] = useState('')
   const [results, setResults] = useState<Comparison[]>()
@@ -280,6 +293,7 @@ function inline(text: string): ReactNode[] {
   })
 }
 export function Learn({ run }: { run: Run }) {
+  const {api, getText} = useApi()
   const [lessons, setLessons] = useState<Lesson[]>([])
   const [selection, setSelection] = useState<Lesson>()
   const [content, setContent] = useState('')

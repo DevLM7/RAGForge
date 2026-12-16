@@ -55,7 +55,7 @@ You can also compose stages directly with `RAGPipeline(config, loader=..., embed
 
 ## Playground
 
-Try the [public Atlas playground](https://devlm7.github.io/RAGForge/) to ask questions, inspect citations, and compare retrieval methods. The public demo runs in your browser and comes with the Atlas corpus loaded.
+Open the [public RAGForge playground](https://devlm7.github.io/RAGForge/) to create a RAG, upload your documents, and start chats with cited answers. Each RAG saves its documents, pipeline settings, and chats in your browser on that device. You can also explore the separate Atlas demo.
 
 Use Node.js 22. In one terminal run `ragforge serve`. In another terminal, run:
 

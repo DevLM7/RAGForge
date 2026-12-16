@@ -59,12 +59,15 @@ class Compare(Model):
 
 
 class Workspace:
-    def __init__(self, path: Path | None, *, public_demo: bool = False):
+    def __init__(
+        self, path: Path | None, *, public_demo: bool = False, browser_workspace: bool = False
+    ):
         self.path = None if public_demo else path
+        self.browser_workspace = browser_workspace
         self.lock = RLock()
         self.dataset = load_dataset()
         self.default = PipelineConfig()
-        if not public_demo:
+        if not (public_demo or browser_workspace):
             self.default = PipelineConfig.model_validate(
                 {
                     "loader": {
@@ -93,6 +96,21 @@ class Workspace:
     def safe_config(self, cfg: PipelineConfig) -> PipelineConfig:
         if cfg.store.path:
             raise ValueError("the web playground manages its own persistence path")
+        if self.browser_workspace:
+            if (
+                cfg.embedding.provider != "hash"
+                or cfg.store.backend != "numpy"
+                or cfg.retrieval.reranker == "cross-encoder"
+                or cfg.generation.provider != "mock"
+            ):
+                raise ValueError("Choose providers that run entirely in the browser")
+            return cfg.model_copy(
+                update={
+                    "loader": cfg.loader.model_copy(
+                        update={"allow_urls": False, "url_hosts": (), "ocr": False}
+                    )
+                }
+            )
         allowed = (
             *SAFE_MODELS,
             *(
@@ -219,9 +237,14 @@ def create_app(
     docs_root: Path | None = None,
     *,
     public_demo: bool = False,
+    browser_workspace: bool = False,
     allowed_hosts: list[str] | None = None,
 ) -> FastAPI:
-    state = Workspace(Path(state_path) if state_path else None, public_demo=public_demo)
+    state = Workspace(
+        Path(state_path) if state_path else None,
+        public_demo=public_demo,
+        browser_workspace=browser_workspace,
+    )
     lessons = docs_root or Path(os.getenv("RAGFORGE_LEARN_DIR", str(LEARN)))
     app = FastAPI(
         title="RAGForge",

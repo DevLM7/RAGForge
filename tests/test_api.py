@@ -142,6 +142,37 @@ def test_url_import_requires_https(monkeypatch, enabled, source):
     assert client.get("/api/workspace").json()["documents"] == []
 
 
+def test_browser_workspace_uses_saved_documents_and_offline_providers(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAGFORGE_ALLOW_URLS", "1")
+    monkeypatch.setenv("RAGFORGE_ALLOW_OCR", "1")
+    path = tmp_path / "workspace.json"
+    client = TestClient(create_app(path, browser_workspace=True), headers=HEADERS)
+    workspace = client.get("/api/workspace").json()
+    assert workspace["documents"] == []
+    config = workspace["config"]
+    config["loader"].update(allow_urls=True, ocr=True)
+    config["retrieval"]["method"] = "bm25"
+    response = client.put("/api/config", json=config)
+    assert response.status_code == 200
+    assert response.json()["loader"]["allow_urls"] is False
+    assert response.json()["loader"]["ocr"] is False
+    assert client.post("/api/url", json={"url": "https://example.org"}).status_code == 400
+    uploaded = client.post(
+        "/api/documents?name=trail.txt",
+        content=b"The Meadow Trail opens at sunrise.",
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    assert uploaded.status_code == 200
+
+    reopened = TestClient(create_app(path, browser_workspace=True), headers=HEADERS)
+    result = reopened.post("/api/query", json={"question": "When does Meadow Trail open?"})
+    assert result.json()["sources"][0]["source"] == "trail.txt"
+    assert reopened.get("/api/workspace").json()["config"]["retrieval"]["method"] == "bm25"
+    remote = {**config, "embedding": {**config["embedding"], "provider": "openai"}}
+    assert reopened.put("/api/config", json=remote).status_code == 400
+    assert reopened.post("/api/compare", json={"configs": [config, remote]}).status_code == 400
+
+
 @pytest.mark.parametrize("change_limits", [False, True])
 def test_url_import_fetch_does_not_lock_workspace(monkeypatch, change_limits):
     monkeypatch.setenv("RAGFORGE_ALLOW_URLS", "1")

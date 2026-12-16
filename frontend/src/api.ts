@@ -1,3 +1,5 @@
+import { createContext, useContext } from 'react'
+
 export type Metadata = Record<string, string | number | boolean | null>
 export interface Config {
   loader: { max_bytes: number; max_files: number; max_chars: number; max_pages: number; ocr: boolean; allow_urls: boolean; url_hosts: string[] }
@@ -25,10 +27,12 @@ export interface Projection { provider: string; dimension: number; variance: num
 export interface Lesson { slug: string; title: string }
 
 const headers = { 'X-RAGForge-Client': 'playground' }
-async function request(path: string, init: RequestInit = {}) {
+export const browserBuild = import.meta.env.VITE_RAGFORGE_BROWSER === '1'
+
+async function request(ragId: string | undefined, path: string, init: RequestInit = {}) {
   const options = { ...init, headers: { ...headers, ...init.headers } }
-  const response = import.meta.env.VITE_RAGFORGE_BROWSER === '1'
-    ? await (await import('./browser-api')).browserRequest('/api' + path, options)
+  const response = browserBuild
+    ? await (await import('./browser-api')).browserRequest(ragId, '/api' + path, options)
     : await fetch('/api' + path, options)
   if (!response.ok) {
     const data = await response.json().catch(() => ({}))
@@ -39,17 +43,24 @@ async function request(path: string, init: RequestInit = {}) {
   }
   return response
 }
-export async function api<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
-  const response = await request(path, {
-    method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-  })
-  return response.json()
+export function createClient(ragId?: string) {
+  return {
+    async api<T>(path: string, body?: unknown, method = body === undefined ? 'GET' : 'POST'): Promise<T> {
+      const response = await request(ragId, path, {
+        method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      })
+      return response.json()
+    },
+    upload(file: File, topic: string) {
+      const params = new URLSearchParams({ name: file.name, topic })
+      return request(ragId, '/documents?' + params, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } })
+    },
+    async getText(path: string) { return (await request(ragId, path)).text() },
+  }
 }
-export async function upload(file: File, topic: string) {
-  const params = new URLSearchParams({ name: file.name, topic })
-  return request('/documents?' + params, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } })
-}
-export async function getText(path: string) { return (await request(path)).text() }
+
+export const ApiContext = createContext(createClient())
+export const useApi = () => useContext(ApiContext)
 
 export function download(name: string, content: string, type = 'text/plain') {
   const url = URL.createObjectURL(new Blob([content], { type }))
