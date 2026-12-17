@@ -6,6 +6,7 @@ const proxy = { '/api': { target: process.env.RAGFORGE_API_TARGET ?? 'http://127
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  worker: { format: 'es' },
   server: { proxy },
   preview: { proxy },
 })

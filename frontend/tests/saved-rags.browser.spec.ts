@@ -49,6 +49,8 @@ test('an updated build preserves the unsent question and rejects a revenue-only 
   await expect(page.getByText('report.txt', {exact: true})).toBeVisible()
   await page.getByRole('link', {name: 'Open chat'}).click()
   await ask(page, 'What was iPhone revenue?', '[S1] report.txt')
+  await expect(page.locator('p.answer')).toContainText('254,098')
+  await expect(page.getByText(/Local QA model ·/)).toBeVisible()
 
   const release = 'b'.repeat(40)
   await page.route(/\/version\.txt\?check=\d+$/, route => route.fulfill({body: release}), {times: 1})
@@ -88,10 +90,10 @@ test('personal RAGs and their chats survive reload without sharing documents', a
 
   const firstQuestion = 'How many peaches did the orchard harvest?'
   await ask(page, firstQuestion, '[S1] orchard.txt')
-  await expect(page.locator('p.answer')).toContainText('742 peaches in September')
+  await expect(page.locator('p.answer')).toContainText('742')
   await page.getByRole('button', {name: 'New chat', exact: true}).click()
   await ask(page, 'Who counted the boxes?', '[S1] orchard.txt')
-  await expect(page.locator('p.answer')).toContainText('Café staff counted the boxes')
+  await expect(page.locator('p.answer')).toContainText('Café staff')
 
   await page.getByRole('link', {name: 'My RAGs', exact: true}).click()
   await createRag(page, 'Ferry notes')
@@ -103,6 +105,7 @@ test('personal RAGs and their chats survive reload without sharing documents', a
   await expect(page.getByText('orchard.txt', {exact: true})).toHaveCount(0)
   await page.getByRole('link', {name: 'Chat', exact: true}).click()
   await ask(page, 'Where does the Maple ferry board?', '[S1] ferry.txt')
+  await expect(page.locator('p.answer')).toContainText('North Pier')
   await expect(page.getByRole('button', {name: firstQuestion, exact: true})).toHaveCount(0)
 
   await page.reload()
@@ -110,7 +113,7 @@ test('personal RAGs and their chats survive reload without sharing documents', a
   await page.getByRole('link', {name: 'My RAGs', exact: true}).click()
   await page.getByRole('button', {name: 'Orchard notes', exact: true}).click()
   await page.getByRole('button', {name: firstQuestion, exact: true}).click()
-  await expect(page.locator('p.answer')).toContainText('742 peaches in September')
+  await expect(page.locator('p.answer')).toContainText('742')
   await expect(page.getByText('[S1] ferry.txt', {exact: true})).toHaveCount(0)
   await expect(page.getByRole('button', {name: 'Who counted the boxes?', exact: true})).toBeVisible()
   await page.getByLabel('Question', {exact: true}).fill('When were the peaches harvested?')

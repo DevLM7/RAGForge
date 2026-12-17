@@ -40,6 +40,7 @@ jobs:
           git archive --format=zip -o "frontend/dist/ragforge-browser-${GITHUB_SHA}.zip" HEAD src/ragforge
           printf '%s\n' "$GITHUB_SHA" > frontend/dist/version.txt
       - run: python3 scripts/build_browser_runtime.py frontend/dist/runtime
+      - run: python3 scripts/build_browser_reader.py frontend/dist/models
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
       - name: Test the publishable browser build

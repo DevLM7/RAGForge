@@ -153,12 +153,12 @@ export function SavedChats({ rag, hasDocuments, busy, run }: {
       </div>
       <form className="panel grid gap-4" onSubmit={submit}>
         <div><h2>{chat ? 'Continue chat' : 'New chat'}</h2>
-          {hasDocuments ? <p>Find cited passages and figures from your documents.</p>
+          {hasDocuments ? <p>The first model answer downloads about 100 MB. Your documents stay in this browser.</p>
             : <p><a className="text-link" href="#documents">Upload documents</a> to start asking questions.</p>}
         </div>
         <label className="field">Question<textarea required disabled={!hasDocuments || working || !chats} rows={3} maxLength={2000}
           value={question} onChange={e => setQuestion(e.target.value)} placeholder="Ask a question about your documents" /></label>
-        <div><button className="button primary" disabled={working || !chats || !hasDocuments || !question.trim()}><Send size={16}/> {checkingBuild ? 'Checking for updates…' : 'Send question'}</button></div>
+        <div><button className="button primary" disabled={working || !chats || !hasDocuments || !question.trim()}><Send size={16}/> {checkingBuild ? 'Checking for updates…' : busy ? 'Working…' : 'Send question'}</button></div>
       </form>
     </section>
   </div>

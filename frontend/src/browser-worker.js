@@ -85,7 +85,18 @@ self.onmessage = ({data}) => {
         if (extension === 'docx') await python.loadPackage('python-docx')
         body = new Uint8Array(await body.arrayBuffer())
       }
-      const reply = JSON.parse(await request(data.method, data.path, JSON.stringify(data.headers), body))
+      const readWithModel = !demo && data.method === 'POST' && url.pathname === '/api/query'
+      const path = readWithModel ? '/api/reader-context' : data.path
+      const reply = JSON.parse(await request(data.method, path, JSON.stringify(data.headers), body))
+      if (readWithModel && reply.status < 300) {
+        try {
+          const { readAnswer } = await import('./browser-reader')
+          reply.body = JSON.stringify(await readAnswer(JSON.parse(body).question, JSON.parse(reply.body)))
+        } catch (error) {
+          console.error('RAGForge document model:', error)
+          throw new BrowserStorageError('The document model could not load or run. Please retry your question.')
+        }
+      }
       const writesIndex = data.method === 'PUT' || data.method === 'DELETE'
         || (data.method === 'POST' && ['/api/documents', '/api/demo'].includes(url.pathname))
       if (!demo && writesIndex && reply.status < 300) {

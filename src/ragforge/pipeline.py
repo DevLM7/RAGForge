@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from threading import RLock
@@ -20,8 +21,17 @@ from .chunking import (
     identity,
 )
 from .config import PipelineConfig, atomic_text
-from .embeddings import make_embedder
-from .generation import INSUFFICIENT, EvidencePrompt, estimated_tokens, ground, make_generator
+from .embeddings import make_embedder, tokens
+from .generation import (
+    INSUFFICIENT,
+    STOP,
+    EvidencePrompt,
+    count_evidence,
+    estimated_tokens,
+    ground,
+    has_supported_count,
+    make_generator,
+)
 from .ingestion import FORMATS, FileLoader
 from .interfaces import (
     Chunker,
@@ -47,7 +57,14 @@ from .models import (
     Retrieved,
     Turn,
 )
-from .retrieval import BM25, MAX_SPARSE_TOKENS, HybridRetriever, make_reranker, matches
+from .retrieval import (
+    BM25,
+    MAX_SPARSE_TOKENS,
+    HybridRetriever,
+    make_reranker,
+    matches,
+    reciprocal_rank_fusion,
+)
 from .stores import make_store
 from .table_evidence import find_table_evidence, metric_lookup
 
@@ -341,20 +358,131 @@ class RAGPipeline:
                 self._rebuild(remaining)
             return count
 
-    def retrieve(self, query: str, *, metadata: Metadata | None = None) -> list[Retrieved]:
+    def retrieve(
+        self, query: str, *, metadata: Metadata | None = None, limit: int | None = None
+    ) -> list[Retrieved]:
         if not query.strip() or len(query) > 8000:
             raise ValueError("retrieval query must contain 1 to 8000 characters")
         with self._lock:
             cfg = self.config.retrieval
+            top_k = cfg.top_k if limit is None else max(1, min(50, limit))
             retriever = self.custom_retriever or HybridRetriever(
                 self.store, self.embedder, self._sparse, cfg
             )
             results = retriever.retrieve(
-                query, cfg.candidates if self.reranker else cfg.top_k, metadata
+                query, max(cfg.candidates, top_k) if self.reranker else top_k, metadata
             )
             if self.reranker:
                 results = self.reranker.rank(query, results)
-            return results[: cfg.top_k]
+            return results[:top_k]
+
+    def reader_context(
+        self, question: str, *, metadata: Metadata | None = None, history: Sequence[Turn] = ()
+    ) -> dict:
+        """Provide cited passages to the browser's local question-answering model."""
+        started = perf_counter()
+        question = question.strip()
+        if not question or len(question) > 2000:
+            raise ValueError("question must contain 1 to 2000 characters")
+        prior = (
+            history[-self.config.generation.history_turns :]
+            if self.config.generation.history_turns
+            else ()
+        )
+        lookup = metric_lookup(question, (turn.question for turn in reversed(prior)))
+        search = (
+            f"{prior[-1].question} {question}"
+            if prior and re.match(r"^(?:and\b|(?:what|how) about\b)", question, re.I)
+            else question
+        )
+        terms = " ".join(term for term in tokens(search) if term not in STOP and term != "s")
+        terms = re.sub(r"\bfinancial year\b", "financial fiscal year", terms)
+        terms = re.sub(r"\byear end\b", "year end ended", terms)
+        focus = {term for term in tokens(terms) if not term.isdigit()}
+        count = count_evidence(" ".join(question.split()))
+        years = set(re.findall(r"\b(?:19|20)\d{2}\b", question))
+        passages: list[Citation] = []
+        verified = None
+        with self._lock:
+            limit = max(20, self.config.retrieval.top_k)
+            results = self.retrieve(search, metadata=metadata, limit=limit)
+            if terms and self.config.retrieval.method != "dense":
+                results = reciprocal_rank_fusion(
+                    results, self._sparse.search(terms, limit, metadata)
+                )[:limit]
+            table = (
+                find_table_evidence(
+                    lookup, (doc for doc in self._documents.values() if matches(doc, metadata))
+                )
+                if lookup
+                else None
+            )
+            if table:
+                answer, chunk = table
+                verified = f"{answer} [S1]"
+                passages.append(
+                    Citation(
+                        label="S1",
+                        source=chunk.source,
+                        page=chunk.page,
+                        chunk_id=chunk.id,
+                        excerpt=chunk.text,
+                    )
+                )
+            else:
+                windows: dict[str, list[tuple[int, int]]] = {}
+                for item in results:
+                    chunk = item.chunk
+                    doc = self._documents[chunk.document_id]
+                    start = max(0, chunk.start - 220)
+                    end = min(len(doc.text), chunk.end + 240, start + 1500)
+                    if any(
+                        min(end, other_end) - max(start, other_start) > (end - start) * 0.65
+                        for other_start, other_end in windows.get(doc.id, ())
+                    ):
+                        continue
+                    excerpt = doc.text[start:end].strip()
+                    if count:
+                        excerpt = next(
+                            (
+                                line.strip()
+                                for line in re.split(r"(?<=[.!?])\s+|\n+", excerpt)
+                                if has_supported_count(line, count, years)
+                            ),
+                            "",
+                        )
+                    if not excerpt:
+                        continue
+                    windows.setdefault(doc.id, []).append((start, end))
+                    passages_to_read = [excerpt]
+                    if not count and len(passages) < 12:
+                        sentences = re.split(r"(?<=[.!?])\s+|\n(?=[A-Z])", excerpt)
+                        focused = max(
+                            (line.strip() for line in sentences if 25 <= len(line.strip()) <= 330),
+                            key=lambda line: sum(
+                                1 / (1 + self._sparse.df[term])
+                                for term in focus.intersection(tokens(line))
+                            ),
+                            default="",
+                        )
+                        if focused and focused != excerpt and focus.intersection(tokens(focused)):
+                            passages_to_read.insert(0, focused)
+                    for evidence in passages_to_read:
+                        passages.append(
+                            Citation(
+                                label=f"S{len(passages) + 1}",
+                                source=chunk.source,
+                                page=chunk.page,
+                                chunk_id=chunk.id,
+                                excerpt=evidence,
+                            )
+                        )
+        return {
+            "retrieved": results,
+            "passages": passages,
+            "verified": verified,
+            "retrieval_ms": (perf_counter() - started) * 1000,
+        }
 
     def _prepare(
         self, question: str, metadata: Metadata | None, history: Sequence[Turn]

@@ -213,9 +213,10 @@ function Scatter({ projection }: { projection: Projection }) {
 }
 
 export function AnswerPanel({ answer }: { answer: Answer }) {
-  return <section className="panel"><div className="section-head"><div><h2>Answer</h2><p>{answer.provider === 'mock' ? 'Offline mock' : answer.provider === 'extractive' ? 'Document evidence' : answer.provider} · {number(answer.total_ms)} ms total · {number(answer.retrieval_ms)} ms retrieval · {number(answer.generation_ms)} ms generation</p></div></div>
+  const provider = answer.provider === 'browser-qa' ? 'Local QA model' : answer.provider === 'mock' ? 'Offline mock' : answer.provider === 'extractive' ? 'Document evidence' : answer.provider
+  return <section className="panel"><div className="section-head"><div><h2>Answer</h2><p>{provider} · {number(answer.total_ms)} ms total · {number(answer.retrieval_ms)} ms retrieval · {number(answer.generation_ms)} ms generation</p></div></div>
     <p className="answer">{answer.answer}</p>
-    <p>{answer.usage ? 'Provider tokens · ' + (answer.usage.input_tokens ?? '—') + ' input / ' + (answer.usage.output_tokens ?? '—') + ' output' : 'Prompt budget estimate · ' + answer.estimated_input_tokens + ' UTF-8 bytes'}</p>
+    {(answer.usage || answer.estimated_input_tokens > 0) && <p>{answer.usage ? 'Provider tokens · ' + (answer.usage.input_tokens ?? '—') + ' input / ' + (answer.usage.output_tokens ?? '—') + ' output' : 'Prompt budget estimate · ' + answer.estimated_input_tokens + ' UTF-8 bytes'}</p>}
     {answer.sources.length > 0 && <div className="result-list">{answer.sources.map(source => <details className="result" key={source.label}><summary>[{source.label}] {source.source}{source.page ? ' · page '+source.page : ''}</summary><p>{source.excerpt}</p></details>)}</div>}
   </section>
 }

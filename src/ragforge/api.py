@@ -386,6 +386,15 @@ def create_app(
         with state.lock:
             return state.pipeline.query(data.question, metadata=data.metadata, history=data.history)
 
+    if browser_workspace:
+
+        @app.post("/api/reader-context", dependencies=[Depends(local_intent)])
+        def reader_context(data: Question):
+            with state.lock:
+                return state.pipeline.reader_context(
+                    data.question, metadata=data.metadata, history=data.history
+                )
+
     @app.post("/api/retrieve", dependencies=[Depends(local_intent)])
     def retrieve(data: Question):
         with state.lock:

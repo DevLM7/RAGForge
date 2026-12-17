@@ -174,7 +174,7 @@ function App() {
         <button className="icon-button mobile-menu" aria-label={menu ? 'Close navigation' : 'Open navigation'} onClick={() => setMenu(!menu)}>{menu ? <X size={20} /> : <Menu size={20} />}</button>
         <div className="breadcrumbs"><span>{!needsWorkspace || route === 'atlas' ? 'RAGForge' : rag?.name ?? 'Workspace'}</span><ChevronRight size={14} /><strong>{title}</strong></div>
         <div className="top-controls">
-          {workspace && route !== 'rags' && <span className="mode-tag"><span className="status-dot" />{workspace.demo ? 'Atlas demo loaded' : ownRag ? 'Offline extractive' : workspace.config.generation.provider === 'mock' ? 'Offline mock' : workspace.config.generation.provider}</span>}
+          {workspace && route !== 'rags' && <span className="mode-tag"><span className="status-dot" />{workspace.demo ? 'Atlas demo loaded' : ownRag ? 'Local QA model' : workspace.config.generation.provider === 'mock' ? 'Offline mock' : workspace.config.generation.provider}</span>}
           <button className="icon-button" aria-label={theme === 'dark' ? 'Use light theme' : 'Use dark theme'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}</button>
         </div>
       </header>
